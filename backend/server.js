@@ -1,12 +1,11 @@
+import 'dotenv/config';
 import express from 'express';
-import dotenv from 'dotenv';
+import mongoose from 'mongoose';
+import { once } from 'node:events';
 import cors from 'cors';
 import morgan from 'morgan';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
-
-// Load environment variables
-dotenv.config();
 
 // Import configurations
 import connectDB from './config/db.js';
@@ -39,18 +38,6 @@ const io = new Server(httpServer, {
   }
 });
 
-// Connect to Database
-connectDB();
-
-// Configure Cloudinary
-configureCloudinary();
-
-// Start media cleanup background job
-startMediaCleanupJob();
-
-// Start delayed rating reminder background job
-startRatingReminderJob();
-
 // Middleware
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:5173',
@@ -67,6 +54,9 @@ configureNotificationSockets(io);
 
 // Health check route
 app.get('/', (req, res) => {
+  if (mongoose.connection.readyState !== mongoose.ConnectionStates.connected) {
+    return res.status(503).json({ success: false, message: 'Database connection unavailable' });
+  }
   res.json({
     success: true,
     message: '🍕 Share Spoon API is running!',
@@ -85,14 +75,23 @@ app.use('/api/admin', adminRoutes);
 // Error handling middleware (must be last)
 app.use(errorHandler);
 
-// Start server
-const PORT = process.env.PORT || 5000;
-httpServer.listen(PORT, () => {
-  console.log(`\n🚀 Server running on port ${PORT}`);
+try {
+  await connectDB();
+  configureCloudinary();
+  httpServer.listen(process.env.PORT || 5000);
+  await once(httpServer, 'listening');
+  startMediaCleanupJob();
+  startRatingReminderJob();
+
+  const port = httpServer.address().port;
+  console.log(`\n🚀 Server running on port ${port}`);
   console.log(`🌍 Environment: ${process.env.NODE_ENV}`);
-  console.log(`📡 API URL: http://localhost:${PORT}`);
+  console.log(`📡 API URL: http://localhost:${port}`);
   console.log(`🔗 Frontend URL: ${process.env.FRONTEND_URL}\n`);
-});
+} catch (error) {
+  console.error(`❌ Backend startup failed: ${error.message}`);
+  process.exit(1);
+}
 
 // Handle unhandled promise rejections
 process.on('unhandledRejection', (err) => {
