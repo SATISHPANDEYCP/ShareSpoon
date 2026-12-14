@@ -34,7 +34,7 @@ const useAuthStore = create(
           });
 
           // Initialize socket
-          initializeSocket(user._id);
+          initializeSocket(token);
 
           return { success: true };
         } catch (error) {
@@ -142,7 +142,7 @@ const useAuthStore = create(
         const state = get();
         if (state.isAuthenticated && state.user) {
           // Initialize socket
-          initializeSocket(state.user._id);
+          initializeSocket(state.token);
         }
       },
 

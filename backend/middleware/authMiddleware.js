@@ -1,6 +1,11 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 
+export const getUserFromToken = (token) => {
+  const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+  return User.findById(decoded.id).select('-password');
+};
+
 /**
  * Protect routes - Verify JWT token
  * Middleware to authenticate users via JWT
@@ -26,11 +31,7 @@ export const protect = async (req, res, next) => {
     }
 
     try {
-      // Verify token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-      // Get user from token (exclude password)
-      req.user = await User.findById(decoded.id).select('-password');
+      req.user = await getUserFromToken(token);
 
       if (!req.user) {
         return res.status(401).json({
@@ -103,8 +104,7 @@ export const optionalAuth = async (req, res, next) => {
 
       if (token) {
         try {
-          const decoded = jwt.verify(token, process.env.JWT_SECRET);
-          req.user = await User.findById(decoded.id).select('-password');
+          req.user = await getUserFromToken(token);
         } catch (error) {
           // Token invalid, but continue without user
           req.user = null;

@@ -342,6 +342,7 @@ export const acceptRequest = async (req, res) => {
     await post.save();
 
     // Populate request data
+    const requesterId = request.requester;
     await request.populate('requester', 'name avatar');
     await request.populate('post', 'title quantity quantityUnit availableQuantity');
 
@@ -349,7 +350,7 @@ export const acceptRequest = async (req, res) => {
     const io = req.app.get('io');
     
     // Notify accepted requester
-    io.to(`user_${request.requester}`).emit('requestAccepted', {
+    io.to(`user_${requesterId}`).emit('requestAccepted', {
       request,
       message: `Your request was accepted for ${request.approvedQuantity} ${post.quantityUnit}.`
     });
@@ -357,7 +358,7 @@ export const acceptRequest = async (req, res) => {
     // Send requester email notification without blocking API response
     try {
       const [requester, donor] = await Promise.all([
-        User.findById(request.requester).select('name email'),
+        User.findById(requesterId).select('name email'),
         User.findById(request.donor).select('name')
       ]);
 
@@ -476,11 +477,12 @@ export const rejectRequest = async (req, res) => {
     await post.save();
 
     // Populate request data
+    const requesterId = request.requester;
     await request.populate('requester', 'name avatar');
 
     // Send socket notification
     const io = req.app.get('io');
-    io.to(`user_${request.requester}`).emit('requestRejected', {
+    io.to(`user_${requesterId}`).emit('requestRejected', {
       request,
       message: 'Your request was not accepted'
     });
@@ -488,7 +490,7 @@ export const rejectRequest = async (req, res) => {
     // Send requester rejection email without blocking API response
     try {
       const [requester, donor, post] = await Promise.all([
-        User.findById(request.requester).select('name email'),
+        User.findById(requesterId).select('name email'),
         User.findById(request.donor).select('name'),
         FoodPost.findById(request.post).select('title')
       ]);

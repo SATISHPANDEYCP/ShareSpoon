@@ -6,11 +6,17 @@ let socket = null;
 
 /**
  * Initialize socket connection
- * @param {string} userId - User ID to join personal room
+ * @param {string} token - Access token for the socket handshake
  */
-export const initializeSocket = (userId) => {
+export const initializeSocket = (token) => {
+  if (socket && socket.auth.token !== token) {
+    disconnectSocket();
+  }
+  if (!token) return null;
+
   if (!socket) {
     socket = io(SOCKET_URL, {
+      auth: { token },
       transports: ['websocket'],
       reconnection: true,
       reconnectionDelay: 1000,
@@ -19,9 +25,6 @@ export const initializeSocket = (userId) => {
 
     socket.on('connect', () => {
       console.log('✅ Socket connected:', socket.id);
-      if (userId) {
-        socket.emit('join', userId);
-      }
     });
 
     socket.on('disconnect', () => {

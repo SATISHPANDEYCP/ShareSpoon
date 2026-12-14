@@ -13,6 +13,7 @@ import connectDB from './config/db.js';
 import configureCloudinary from './config/cloudinary.js';
 import { startMediaCleanupJob } from './services/mediaCleanupService.js';
 import { startRatingReminderJob } from './services/ratingReminderService.js';
+import { configureNotificationSockets } from './services/notificationSocket.js';
 
 // Import routes
 import authRoutes from './routes/authRoutes.js';
@@ -62,21 +63,7 @@ app.use(morgan('dev')); // HTTP request logger
 // Make io accessible to routes
 app.set('io', io);
 
-// Socket.IO connection handler
-io.on('connection', (socket) => {
-  console.log('🔌 New client connected:', socket.id);
-
-  // Join user room for personal notifications
-  socket.on('join', (userId) => {
-    socket.join(`user_${userId}`);
-    console.log(`👤 User ${userId} joined their room`);
-  });
-
-  // Handle disconnection
-  socket.on('disconnect', () => {
-    console.log('🔌 Client disconnected:', socket.id);
-  });
-});
+configureNotificationSockets(io);
 
 // Health check route
 app.get('/', (req, res) => {
