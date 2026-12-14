@@ -107,6 +107,7 @@ export const getUserReviews = async (req, res) => {
       reviewee: userId,
       isHidden: false
     })
+      .select('reviewer reviewee post rating comment type createdAt updatedAt')
       .populate('reviewer', 'name avatar')
       .populate('post', 'title')
       .sort('-createdAt')

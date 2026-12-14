@@ -2,6 +2,7 @@ import User from '../models/User.js';
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
 import Review from '../models/Review.js';
+import { publicFoodPost } from '../utils/publicPost.js';
 import {
   uploadToCloudinary,
   deleteFromCloudinary,
@@ -15,7 +16,8 @@ import {
  */
 export const getUserProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.params.id).select('-password');
+    const user = await User.findById(req.params.id)
+      .select('name avatar bio rating totalReviews foodDonated foodReceived createdAt');
 
     if (!user) {
       return res.status(404).json({
@@ -33,6 +35,7 @@ export const getUserProfile = async (req, res) => {
 
     // Get recent reviews
     const reviews = await Review.find({ reviewee: user._id, isHidden: false })
+      .select('reviewer rating comment type createdAt')
       .populate('reviewer', 'name avatar')
       .sort('-createdAt')
       .limit(5);
@@ -40,7 +43,7 @@ export const getUserProfile = async (req, res) => {
     res.status(200).json({
       success: true,
       user: {
-        ...user.toObject(),
+        ...user.getPublicProfile(),
         stats: {
           totalPosts,
           completedDonations
@@ -298,7 +301,7 @@ export const getReceivedHistory = async (req, res) => {
     res.status(200).json({
       success: true,
       count: posts.length,
-      posts
+      posts: posts.map(publicFoodPost)
     });
   } catch (error) {
     console.error('Get received history error:', error);

@@ -1,5 +1,6 @@
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
+import { publicFoodPost } from '../utils/publicPost.js';
 import { uploadMultipleToCloudinary, deleteFromCloudinary } from '../utils/cloudinaryUtils.js';
 
 const DONATE_POSTS_FOLDER = 'sharespoon/donate-posts';
@@ -33,6 +34,7 @@ export const createPost = async (req, res) => {
     const parsedPickupLocation = typeof pickupLocation === 'string'
       ? JSON.parse(pickupLocation)
       : pickupLocation;
+    const pickupAddress = address || parsedPickupLocation?.address;
 
     const parsedHygieneChecklist = typeof hygieneChecklist === 'string'
       ? JSON.parse(hygieneChecklist)
@@ -79,7 +81,7 @@ export const createPost = async (req, res) => {
       pickupTimeEnd,
       images,
       pickupLocation: parsedPickupLocation,
-      address: address || parsedPickupLocation?.address,
+      address: typeof pickupAddress === 'string' ? { fullAddress: pickupAddress } : pickupAddress,
       hygieneChecklist: parsedHygieneChecklist,
       allergenInfo
     });
@@ -89,7 +91,7 @@ export const createPost = async (req, res) => {
 
     // Emit socket event for new post
     const io = req.app.get('io');
-    io.emit('newPost', post);
+    io.emit('newPost', publicFoodPost(post));
 
     res.status(201).json({
       success: true,
@@ -205,9 +207,7 @@ export const getPosts = async (req, res) => {
             expiryTime: 1,
             pickupTimeStart: 1,
             pickupTimeEnd: 1,
-            pickupLocation: 1,
-            address: 1,
-            images: 1,
+            'images.url': 1,
             status: 1,
             hygieneChecklist: 1,
             allergenInfo: 1,
@@ -264,7 +264,7 @@ export const getPosts = async (req, res) => {
       total,
       page: pageNum,
       pages: Math.ceil(total / limitNum),
-      posts
+      posts: posts.map(publicFoodPost)
     });
   } catch (error) {
     console.error('Get posts error:', error);
@@ -283,13 +283,12 @@ export const getPosts = async (req, res) => {
  */
 export const getPostById = async (req, res) => {
   try {
-    const post = await FoodPost.findById(req.params.id)
-      .populate('donor', 'name avatar rating totalReviews phone email')
-      .populate('receiver', 'name avatar')
-      .populate({
-        path: 'activeRequests',
-        populate: { path: 'requester', select: 'name avatar rating' }
-      });
+    res.set('Cache-Control', 'private, no-store');
+    const post = await FoodPost.findOneAndUpdate(
+      { _id: req.params.id, isRemoved: { $ne: true } },
+      { $inc: { views: 1 } },
+      { new: true }
+    ).populate('donor', 'name avatar rating totalReviews phone email');
 
     if (!post) {
       return res.status(404).json({
@@ -298,13 +297,32 @@ export const getPostById = async (req, res) => {
       });
     }
 
-    // Increment views
-    post.views += 1;
-    await post.save();
+    const viewerId = req.user?.id;
+    const isOwner = Boolean(viewerId && post.donor?.id === viewerId);
+    const details = publicFoodPost(post);
+    const canSeePickup = isOwner || (viewerId && await Request.exists({
+      post: post._id, requester: viewerId, status: 'accepted'
+    }));
+    if (canSeePickup) {
+      details.address = post.address;
+      details.pickupLocation = post.pickupLocation;
+      if (post.donor) {
+        details.donor.phone = post.donor.phone;
+        details.donor.email = post.donor.email;
+      }
+    }
+    if (isOwner) {
+      await post.populate({
+        path: 'activeRequests',
+        populate: { path: 'requester', select: 'name avatar rating' }
+      });
+      details.activeRequests = post.activeRequests;
+      details.mediaCleaned = post.mediaCleaned;
+    }
 
     res.status(200).json({
       success: true,
-      post
+      post: details
     });
   } catch (error) {
     console.error('Get post by ID error:', error);
@@ -648,7 +666,7 @@ export const searchPosts = async (req, res) => {
       total,
       page: pageNum,
       pages: Math.ceil(total / limitNum),
-      posts
+      posts: posts.map(publicFoodPost)
     });
   } catch (error) {
     console.error('Search posts error:', error);

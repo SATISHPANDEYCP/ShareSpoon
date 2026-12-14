@@ -239,8 +239,13 @@ const PostDetails = () => {
                   </p>
                   <p>
                     <FiMapPin className="inline mr-2" />
-                    {post.address?.fullAddress || 'Address not provided'}
+                    {post.address?.fullAddress || (post.pickupLocation || isOwner
+                      ? 'Address not provided'
+                      : 'Pickup address is shared when your request is accepted.')}
                   </p>
+                  {post.pickupLocation?.coordinates?.length === 2 && (
+                    <p>Pickup coordinates: {post.pickupLocation.coordinates[1]}, {post.pickupLocation.coordinates[0]}</p>
+                  )}
                   {post.pickupTimeStart && (
                     <p>Pickup starts: {formatDateTime(post.pickupTimeStart)}</p>
                   )}

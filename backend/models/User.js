@@ -176,7 +176,6 @@ userSchema.methods.getPublicProfile = function () {
   return {
     _id: this._id,
     name: this.name,
-    email: this.email,
     avatar: this.avatar,
     bio: this.bio,
     rating: this.rating,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FiCheck, FiClock, FiEdit2, FiRefreshCw, FiTrash2, FiX } from 'react-icons/fi';
 import api from '../utils/api';
 import Loader from '../components/Loader';
@@ -87,6 +87,14 @@ const RequestCard = ({
           </p>
         )}
         {request.message && <p className="italic">&quot;{request.message}&quot;</p>}
+        {request.status === 'accepted' && profileUser?.phone && (
+          <p>Pickup contact: <a href={`tel:${profileUser.phone}`}>{profileUser.phone}</a></p>
+        )}
+        {request.status === 'accepted' && type === 'sent' && request.post?._id && (
+          <Link to={`/post/${request.post._id}`} className="text-primary-600 underline">
+            View pickup details
+          </Link>
+        )}
         {request.responseMessage && (
           <p>
             Response: <span className="text-gray-900 dark:text-gray-200">{request.responseMessage}</span>

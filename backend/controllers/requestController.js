@@ -205,10 +205,17 @@ export const createRequest = async (req, res) => {
  */
 export const getReceivedRequests = async (req, res) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
     const requests = await Request.find({ donor: req.user.id })
       .populate('requester', 'name avatar rating phone')
       .populate('post', 'title images foodType quantity quantityUnit totalQuantity availableQuantity')
-      .sort('-createdAt');
+      .sort('-createdAt')
+      .lean();
+    for (const request of requests) {
+      if (request.status !== 'accepted' && request.requester) {
+        request.requester = { ...request.requester, phone: undefined };
+      }
+    }
 
     res.status(200).json({
       success: true,
@@ -232,10 +239,17 @@ export const getReceivedRequests = async (req, res) => {
  */
 export const getSentRequests = async (req, res) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
     const requests = await Request.find({ requester: req.user.id })
       .populate('donor', 'name avatar rating phone')
       .populate('post', 'title images foodType quantity quantityUnit totalQuantity availableQuantity address')
-      .sort('-createdAt');
+      .sort('-createdAt')
+      .lean();
+    for (const request of requests) {
+      if (request.status === 'accepted') continue;
+      if (request.donor) request.donor = { ...request.donor, phone: undefined };
+      if (request.post) request.post = { ...request.post, address: undefined };
+    }
 
     res.status(200).json({
       success: true,
@@ -380,7 +394,7 @@ export const acceptRequest = async (req, res) => {
     const rejectedRequests = await Request.find({
       _id: { $in: otherRequests },
       status: 'rejected'
-    }).populate('requester');
+    }).populate('requester', 'name avatar');
 
     rejectedRequests.forEach(req => {
       io.to(`user_${req.requester._id}`).emit('requestRejected', {

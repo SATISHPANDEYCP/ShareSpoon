@@ -34,7 +34,7 @@ router.post(
   createPost
 );
 router.get('/', paginationValidation, optionalAuth, getPosts);
-router.get('/:id', idValidation, getPostById);
+router.get('/:id', idValidation, optionalAuth, getPostById);
 router.put('/:id', protect, idValidation, updatePost);
 router.delete('/:id', protect, idValidation, deletePost);
 router.put('/:id/expire', protect, idValidation, expirePost);

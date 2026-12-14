@@ -104,7 +104,8 @@ export const optionalAuth = async (req, res, next) => {
 
       if (token) {
         try {
-          req.user = await getUserFromToken(token);
+          const user = await getUserFromToken(token);
+          req.user = user?.isActive && !user.isBanned ? user : null;
         } catch (error) {
           // Token invalid, but continue without user
           req.user = null;

@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import { FiMapPin, FiClock, FiUser, FiStar } from 'react-icons/fi';
 import { getTimeUntilExpiry } from '../utils/dateUtils';
-import { calculateDistance, formatDistance } from '../utils/locationUtils';
 import useAuthStore from '../store/authStore';
 import { normalizeQuantityUnit } from '../utils/validation';
 
@@ -9,7 +8,7 @@ import { normalizeQuantityUnit } from '../utils/validation';
  * FoodCard Component
  * Displays a food post card with image, details, and actions
  */
-const FoodCard = ({ post, onRequestFood, userLocation }) => {
+const FoodCard = ({ post, onRequestFood }) => {
   const { user } = useAuthStore();
 
   const parsedQuantityFromText = Number((post?.quantity || '').match(/\d+/)?.[0] || 0);
@@ -32,17 +31,6 @@ const FoodCard = ({ post, onRequestFood, userLocation }) => {
     if (ratio >= 0.2) return 'bg-yellow-500/90 text-white';
     return 'bg-red-600/90 text-white';
   };
-
-  // Calculate distance if user location is available
-  const distance =
-    userLocation && post.pickupLocation?.coordinates
-      ? calculateDistance(
-          userLocation.latitude,
-          userLocation.longitude,
-          post.pickupLocation.coordinates[1],
-          post.pickupLocation.coordinates[0]
-        )
-      : null;
 
   // Get status badge color
   const getStatusColor = (status) => {
@@ -136,10 +124,10 @@ const FoodCard = ({ post, onRequestFood, userLocation }) => {
           </div>
 
           {/* Location */}
-          {distance !== null && (
+          {Number.isFinite(post.distanceKm) && (
             <div className="flex items-center space-x-2 text-sm text-gray-600 dark:text-gray-400">
               <FiMapPin className="w-4 h-4" />
-              <span>{formatDistance(distance)}</span>
+              <span>Within {Math.max(1, post.distanceKm)} km</span>
             </div>
           )}
 
