@@ -8,44 +8,14 @@ import {
   sendRequestRejectedEmail,
 } from '../utils/emailUtils.js';
 
-const parseQuantityNumber = (value) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return Math.max(0, Math.floor(value));
-  }
-
-  if (typeof value === 'string') {
-    const match = value.match(/\d+/);
-    if (match) {
-      return Math.max(0, parseInt(match[0], 10));
-    }
-  }
-
-  return 0;
-};
-
-const resolveAvailableQuantity = (post) => {
-  if (typeof post.availableQuantity === 'number' && Number.isFinite(post.availableQuantity)) {
-    return Math.max(0, Math.floor(post.availableQuantity));
-  }
-
-  if (typeof post.totalQuantity === 'number' && Number.isFinite(post.totalQuantity)) {
-    return Math.max(0, Math.floor(post.totalQuantity));
-  }
-
-  return parseQuantityNumber(post.quantity) || 1;
-};
-
-const applyPostQuantityDefaults = (post) => {
-  const total = (typeof post.totalQuantity === 'number' && Number.isFinite(post.totalQuantity))
-    ? Math.max(1, Math.floor(post.totalQuantity))
-    : (parseQuantityNumber(post.quantity) || 1);
-
-  const available = resolveAvailableQuantity(post);
-  post.totalQuantity = total;
-  post.availableQuantity = Math.min(total, available);
-  post.quantityUnit = post.quantityUnit || 'servings';
-  post.quantity = `${post.totalQuantity} ${post.quantityUnit}`;
-};
+import {
+  createPendingRequest,
+  reserveFood,
+  rejectPendingRequest,
+  cancelFoodRequest,
+  completePickup,
+  RequestActionError
+} from '../services/requestTransactions.js';
 
 /**
  * @desc    Create a food request
@@ -54,103 +24,7 @@ const applyPostQuantityDefaults = (post) => {
  */
 export const createRequest = async (req, res) => {
   try {
-    const { postId } = req.params;
-    const { message, pickupTime, requestedQuantity } = req.body;
-
-    const normalizedRequestedQuantity = Number(requestedQuantity);
-
-    if (!Number.isFinite(normalizedRequestedQuantity) || normalizedRequestedQuantity < 1) {
-      return res.status(400).json({
-        success: false,
-        message: 'Requested quantity must be at least 1'
-      });
-    }
-
-    // Check if post exists
-    const post = await FoodPost.findById(postId);
-    if (!post) {
-      return res.status(404).json({
-        success: false,
-        message: 'Food post not found'
-      });
-    }
-
-    applyPostQuantityDefaults(post);
-
-    if (['expired', 'cancelled', 'completed', 'removed'].includes(post.status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'This food post is no longer available'
-      });
-    }
-
-    if (post.availableQuantity < normalizedRequestedQuantity) {
-      return res.status(400).json({
-        success: false,
-        message: `Only ${post.availableQuantity} ${post.quantityUnit} available right now`
-      });
-    }
-
-    // Check if user is the donor
-    if (post.donor.toString() === req.user.id) {
-      return res.status(400).json({
-        success: false,
-        message: 'You cannot request your own food post'
-      });
-    }
-
-    // Allow re-request only if previous attempt was rejected/cancelled.
-    const existingRequest = await Request.findOne({
-      post: postId,
-      requester: req.user.id
-    }).select('+pickupConfirmationOtp +pickupConfirmationOtpExpiry');
-
-    let request;
-    if (existingRequest) {
-      if (!['rejected', 'cancelled'].includes(existingRequest.status)) {
-        return res.status(400).json({
-          success: false,
-          message: 'You can request this post again only after rejected or cancelled status'
-        });
-      }
-
-      existingRequest.donor = post.donor;
-      existingRequest.message = message;
-      existingRequest.pickupTime = pickupTime;
-      existingRequest.requestedQuantity = normalizedRequestedQuantity;
-      existingRequest.approvedQuantity = undefined;
-      existingRequest.status = 'pending';
-      existingRequest.responseMessage = undefined;
-      existingRequest.respondedAt = undefined;
-      existingRequest.completedAt = undefined;
-      existingRequest.pickupConfirmed = false;
-      existingRequest.pickupConfirmationOtp = undefined;
-      existingRequest.pickupConfirmationOtpExpiry = undefined;
-      existingRequest.cancelledBy = undefined;
-      existingRequest.cancellationReason = undefined;
-      existingRequest.ratingReminderDueAt = undefined;
-      existingRequest.ratingReminderSent = false;
-      existingRequest.ratingReminderSentAt = undefined;
-
-      request = await existingRequest.save();
-    } else {
-      // Create first request
-      request = await Request.create({
-        post: postId,
-        requester: req.user.id,
-        donor: post.donor,
-        message,
-        pickupTime,
-        requestedQuantity: normalizedRequestedQuantity
-      });
-    }
-
-    // Add request to post's activeRequests
-    if (!post.activeRequests.some((id) => id.toString() === request._id.toString())) {
-      post.activeRequests.push(request._id);
-    }
-    post.status = post.availableQuantity > 0 ? 'available' : 'reserved';
-    await post.save();
+    const { request, post } = await createPendingRequest(req.params.postId, req.user.id, req.body);
 
     // Populate request data
     await request.populate('requester', 'name avatar rating');
@@ -189,6 +63,9 @@ export const createRequest = async (req, res) => {
       request
     });
   } catch (error) {
+    if (error instanceof RequestActionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Create request error:', error);
     res.status(500).json({
       success: false,
@@ -273,87 +150,7 @@ export const getSentRequests = async (req, res) => {
  */
 export const acceptRequest = async (req, res) => {
   try {
-    const approvedQuantityInput = Number(req.body.approvedQuantity);
-    const request = await Request.findById(req.params.id);
-
-    if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Request not found'
-      });
-    }
-
-    // Check if user is the donor
-    if (request.donor.toString() !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to accept this request'
-      });
-    }
-
-    // Check if request is pending
-    if (request.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: 'This request has already been processed'
-      });
-    }
-
-    // Update post
-    const post = await FoodPost.findById(request.post);
-    applyPostQuantityDefaults(post);
-
-    const approvedQuantity = Number.isFinite(approvedQuantityInput)
-      ? Math.floor(approvedQuantityInput)
-      : Math.floor(request.requestedQuantity);
-
-    if (approvedQuantity < 1) {
-      return res.status(400).json({
-        success: false,
-        message: 'Approved quantity must be at least 1'
-      });
-    }
-
-    if (approvedQuantity > request.requestedQuantity) {
-      return res.status(400).json({
-        success: false,
-        message: 'Approved quantity cannot exceed requested quantity'
-      });
-    }
-
-    if (approvedQuantity > post.availableQuantity) {
-      return res.status(400).json({
-        success: false,
-        message: `Only ${post.availableQuantity} ${post.quantityUnit} available to approve`
-      });
-    }
-
-    request.status = 'accepted';
-    request.responseMessage = req.body.responseMessage;
-    request.approvedQuantity = approvedQuantity;
-    await request.save();
-
-    post.availableQuantity = Math.max(0, post.availableQuantity - approvedQuantity);
-    post.acceptedRequest = request._id;
-    post.receiver = request.requester;
-
-    const otherRequests = post.activeRequests.filter(
-      reqId => reqId.toString() !== request._id.toString()
-    );
-
-    if (post.availableQuantity <= 0) {
-      await Request.updateMany(
-        { _id: { $in: otherRequests }, status: 'pending' },
-        { status: 'rejected', responseMessage: 'No quantity left. Donor accepted other requests.' }
-      );
-      post.status = 'reserved';
-    } else {
-      post.status = 'available';
-    }
-
-    post.quantity = `${post.availableQuantity}/${post.totalQuantity} ${post.quantityUnit} available`;
-
-    await post.save();
+    const { request, post, rejectedRequests } = await reserveFood(req.params.id, req.user.id, req.body);
 
     // Populate request data
     const requesterId = request.requester;
@@ -391,12 +188,8 @@ export const acceptRequest = async (req, res) => {
     }
 
     // Notify rejected requesters
-    const rejectedRequests = await Request.find({
-      _id: { $in: otherRequests },
-      status: 'rejected'
-    }).populate('requester', 'name avatar');
-
     rejectedRequests.forEach(req => {
+      if (!req.requester) return;
       io.to(`user_${req.requester._id}`).emit('requestRejected', {
         request: req,
         message: 'Your request was not accepted'
@@ -431,6 +224,9 @@ export const acceptRequest = async (req, res) => {
       request
     });
   } catch (error) {
+    if (error instanceof RequestActionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Accept request error:', error);
     res.status(500).json({
       success: false,
@@ -447,48 +243,7 @@ export const acceptRequest = async (req, res) => {
  */
 export const rejectRequest = async (req, res) => {
   try {
-    const request = await Request.findById(req.params.id);
-
-    if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Request not found'
-      });
-    }
-
-    // Check if user is the donor
-    if (request.donor.toString() !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to reject this request'
-      });
-    }
-
-    // Check if request is pending
-    if (request.status !== 'pending') {
-      return res.status(400).json({
-        success: false,
-        message: 'This request has already been processed'
-      });
-    }
-
-    // Update request
-    request.status = 'rejected';
-    request.responseMessage = req.body.responseMessage;
-    await request.save();
-
-    // Update post - remove from activeRequests
-    const post = await FoodPost.findById(request.post);
-    post.activeRequests = post.activeRequests.filter(
-      reqId => reqId.toString() !== request._id.toString()
-    );
-
-    // If no more active requests, set status back to available
-    if (post.activeRequests.length === 0) {
-      post.status = 'available';
-    }
-
-    await post.save();
+    const request = await rejectPendingRequest(req.params.id, req.user.id, req.body.responseMessage);
 
     // Populate request data
     const requesterId = request.requester;
@@ -528,6 +283,9 @@ export const rejectRequest = async (req, res) => {
       request
     });
   } catch (error) {
+    if (error instanceof RequestActionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Reject request error:', error);
     res.status(500).json({
       success: false,
@@ -544,35 +302,33 @@ export const rejectRequest = async (req, res) => {
  */
 export const confirmPickup = async (req, res) => {
   try {
-    const request = await Request.findById(req.params.id).select('+pickupConfirmationOtp +pickupConfirmationOtpExpiry');
-
-    if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Request not found'
-      });
-    }
-
-    // Only donor can confirm pickup using requester's OTP.
-    if (request.donor.toString() !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: 'Only donor can confirm this pickup'
-      });
-    }
-
-    // Check if request is accepted
-    if (request.status !== 'accepted') {
-      return res.status(400).json({
-        success: false,
-        message: 'This request must be accepted first'
-      });
-    }
-
     const submittedOtp = String(req.body?.otp || '').trim();
-
-    // Step 1: issue OTP and send email to requester
     if (!submittedOtp) {
+      const request = await Request.findById(req.params.id).select('+pickupConfirmationOtp +pickupConfirmationOtpExpiry');
+
+      if (!request) {
+        return res.status(404).json({
+          success: false,
+          message: 'Request not found'
+        });
+      }
+
+      // Only donor can confirm pickup using requester's OTP.
+      if (request.donor.toString() !== req.user.id) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only donor can confirm this pickup'
+        });
+      }
+
+      // Check if request is accepted
+      if (request.status !== 'accepted') {
+        return res.status(400).json({
+          success: false,
+          message: 'This request must be accepted first'
+        });
+      }
+
       const otp = `${Math.floor(100000 + Math.random() * 900000)}`;
       request.pickupConfirmationOtp = otp;
       request.pickupConfirmationOtpExpiry = new Date(Date.now() + 10 * 60 * 1000);
@@ -605,77 +361,7 @@ export const confirmPickup = async (req, res) => {
       });
     }
 
-    // Step 2: verify OTP and complete pickup
-    if (!request.pickupConfirmationOtp || !request.pickupConfirmationOtpExpiry) {
-      return res.status(400).json({
-        success: false,
-        message: 'OTP not generated. Please request OTP first.'
-      });
-    }
-
-    if (request.pickupConfirmationOtpExpiry < new Date()) {
-      return res.status(400).json({
-        success: false,
-        message: 'OTP has expired. Please request a new OTP.'
-      });
-    }
-
-    if (request.pickupConfirmationOtp !== submittedOtp) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid OTP. Please try again.'
-      });
-    }
-
-    // Update request
-    request.status = 'completed';
-    request.pickupConfirmed = true;
-    request.pickupConfirmationOtp = undefined;
-    request.pickupConfirmationOtpExpiry = undefined;
-    request.ratingReminderDueAt = new Date(Date.now() + 5 * 60 * 1000);
-    request.ratingReminderSent = false;
-    request.ratingReminderSentAt = null;
-    await request.save();
-
-    // Update post
-    const post = await FoodPost.findById(request.post);
-    applyPostQuantityDefaults(post);
-
-    const openRequestsCount = await Request.countDocuments({
-      post: request.post,
-      status: { $in: ['pending', 'accepted'] }
-    });
-
-    if (post.availableQuantity <= 0 && openRequestsCount === 0) {
-      post.status = 'completed';
-      post.pickupConfirmed = true;
-      post.completedAt = new Date();
-      post.mediaCleaned = false;
-      post.mediaCleanedAt = null;
-    } else {
-      post.status = post.availableQuantity > 0 ? 'available' : 'reserved';
-      post.pickupConfirmed = false;
-      post.completedAt = null;
-      post.mediaCleaned = false;
-      post.mediaCleanedAt = null;
-    }
-
-    if (post.acceptedRequest && post.acceptedRequest.toString() === request._id.toString()) {
-      post.acceptedRequest = null;
-      post.receiver = null;
-    }
-
-    post.quantity = `${post.availableQuantity}/${post.totalQuantity} ${post.quantityUnit} available`;
-    await post.save();
-
-    // Update user stats
-    await User.findByIdAndUpdate(request.donor, {
-      $inc: { foodDonated: 1 }
-    });
-
-    await User.findByIdAndUpdate(request.requester, {
-      $inc: { foodReceived: 1 }
-    });
+    const request = await completePickup(req.params.id, req.user.id, submittedOtp);
 
     // Send socket notification
     const io = req.app.get('io');
@@ -694,6 +380,9 @@ export const confirmPickup = async (req, res) => {
       request
     });
   } catch (error) {
+    if (error instanceof RequestActionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Confirm pickup error:', error);
     res.status(500).json({
       success: false,
@@ -710,61 +399,7 @@ export const confirmPickup = async (req, res) => {
  */
 export const cancelRequest = async (req, res) => {
   try {
-    const request = await Request.findById(req.params.id);
-
-    if (!request) {
-      return res.status(404).json({
-        success: false,
-        message: 'Request not found'
-      });
-    }
-
-    // Check if user is the requester
-    if (request.requester.toString() !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to cancel this request'
-      });
-    }
-
-    const wasAccepted = request.status === 'accepted';
-    const approvedQuantity = request.approvedQuantity || 0;
-
-    // Update request
-    request.status = 'cancelled';
-    request.cancelledBy = req.user.id;
-    request.cancellationReason = req.body.reason;
-    await request.save();
-
-    // Update post
-    const post = await FoodPost.findById(request.post);
-    applyPostQuantityDefaults(post);
-
-    if (wasAccepted && approvedQuantity > 0) {
-      post.availableQuantity = Math.min(post.totalQuantity, post.availableQuantity + approvedQuantity);
-    }
-
-    post.activeRequests = post.activeRequests.filter(
-      reqId => reqId.toString() !== request._id.toString()
-    );
-
-    // If this was the accepted request, reset post status
-    if (post.acceptedRequest && post.acceptedRequest.toString() === request._id.toString()) {
-      post.acceptedRequest = null;
-      post.receiver = null;
-    }
-
-    if (post.availableQuantity > 0) {
-      post.status = 'available';
-    } else if (post.activeRequests.length === 0) {
-      post.status = 'completed';
-    } else {
-      post.status = 'reserved';
-    }
-
-    post.quantity = `${post.availableQuantity}/${post.totalQuantity} ${post.quantityUnit} available`;
-
-    await post.save();
+    const request = await cancelFoodRequest(req.params.id, req.user.id, req.body?.reason);
 
     // Send socket notification to donor
     const io = req.app.get('io');
@@ -778,6 +413,9 @@ export const cancelRequest = async (req, res) => {
       message: 'Request cancelled successfully'
     });
   } catch (error) {
+    if (error instanceof RequestActionError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Cancel request error:', error);
     res.status(500).json({
       success: false,

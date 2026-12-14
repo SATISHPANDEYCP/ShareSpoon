@@ -24,6 +24,7 @@ The app supports the complete lifecycle from posting food to pickup confirmation
 - Requesters submit quantity-specific requests for available posts.
 - Donors can accept or reject incoming requests.
 - Re-request is allowed after rejected or cancelled outcomes.
+- Stock and request changes commit together. Use MongoDB Atlas or a replica set (including a single-node replica set for local development) to support these transactions.
 
 ### 4. Pickup Confirmation With OTP
 - Pickup confirmation is protected by OTP verification.
