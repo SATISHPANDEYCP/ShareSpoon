@@ -13,10 +13,21 @@ import requestRoutes from '../routes/requestRoutes.js';
 import reviewRoutes from '../routes/reviewRoutes.js';
 import userRoutes from '../routes/userRoutes.js';
 import { publicFoodPost } from '../utils/publicPost.js';
+import { effectivePostStatus } from '../utils/foodExpiry.js';
 import { generateToken } from '../utils/tokenUtils.js';
 
 const pickup = { type: 'Point', coordinates: [77.01, 28.01] };
 const address = { fullAddress: 'Fixture pickup address' };
+
+it('expires at the exact cutoff and preserves terminal history statuses', () => {
+  const now = new Date();
+  const post = new FoodPost({ expiryTime: now });
+  assert.equal(post.isExpired(now), true);
+  assert.equal(effectivePostStatus(post, now), 'expired');
+  assert.equal(effectivePostStatus(post, new Date(now.getTime() - 1)), 'available');
+  post.status = 'completed';
+  assert.equal(effectivePostStatus(post, now), 'completed');
+});
 
 function assertPublic(post) {
   assert.ok(post.title);
@@ -104,6 +115,34 @@ describe('public API privacy', { skip: !process.env.SHARESPOON_TEST_MONGO }, () 
       assert.equal(posts.length, 1);
       assertPublic(posts[0]);
       if (path.includes('latitude')) assert.ok(posts[0].distanceKm > 0);
+    }
+  });
+
+  it('filters expired food before pagination and reports its status on direct links', async () => {
+    const late = await FoodPost.create({
+      donor: users.owner._id, title: 'Fixture Rice Late', description: 'Rice', foodType: 'Grains',
+      quantity: '1 serving', expiryTime: new Date(Date.now() - 1000), pickupLocation: pickup
+    });
+    try {
+      for (const path of ['/posts?limit=1', '/posts?q=Rice', '/posts/search?q=Rice', '/posts?latitude=28&longitude=77']) {
+        const result = await get(path);
+        assert.deepEqual(result.posts.map(p => p._id), [post.id]);
+        assert.equal(result.total, 1);
+      }
+      assert.equal((await get('/posts/' + late.id)).post.status, 'expired');
+      assert.deepEqual((await get('/posts?status=expired&q=Late')).posts.map(p => p._id), [late.id]);
+      const headers = { Authorization: 'Bearer ' + generateToken(users.owner._id), 'Content-Type': 'application/json' };
+      const put = (suffix, body) => fetch(baseUrl + '/posts/' + late.id + suffix, {
+        method: 'PUT', headers, body: JSON.stringify(body)
+      });
+      assert.equal((await put('/expire', {})).status, 200);
+      assert.equal((await put('/unexpire', {})).status, 400);
+      assert.equal((await put('', { expiryTime: null })).status, 400);
+      assert.equal((await put('', { expiryTime: new Date(Date.now() + 3600000) })).status, 200);
+      assert.equal((await put('/unexpire', {})).status, 200);
+      assert.equal((await get('/posts/' + late.id)).post.status, 'available');
+    } finally {
+      await late.deleteOne();
     }
   });
 

@@ -7,6 +7,7 @@ import UserAvatar from '../components/UserAvatar';
 import { formatDateTime, formatRelativeTime } from '../utils/dateUtils';
 import toast from 'react-hot-toast';
 import { normalizeQuantityUnit } from '../utils/validation';
+import useFoodExpired from '../hooks/useFoodExpired';
 
 const statusClasses = {
   pending: 'badge-warning',
@@ -32,6 +33,7 @@ const RequestCard = ({
 }) => {
   const maxApprovableQuantity = Math.max(1, Number.parseInt(String(request.requestedQuantity || 1), 10) || 1);
   const [approveQuantityInput, setApproveQuantityInput] = useState('1');
+  const expired = useFoodExpired(request.post);
   const statusClass = statusClasses[request.status] || 'badge';
   const title = request.post?.title || 'Food Post';
   const servingsPerUnit = Number(request.post?.servingsPerUnit || 0);
@@ -149,9 +151,9 @@ const RequestCard = ({
                 className="input w-28"
               />
             </div>
-            <button onClick={() => onAction('accept', request._id, normalizedApproveQuantity)} className="btn-primary inline-flex items-center gap-2">
+            <button disabled={expired} onClick={() => onAction('accept', request._id, normalizedApproveQuantity)} className="btn-primary inline-flex items-center gap-2">
               <FiCheck />
-              Accept
+              {expired ? 'Listing expired' : 'Accept'}
             </button>
             <button onClick={() => onAction('reject', request._id)} className="btn-danger inline-flex items-center gap-2">
               <FiX />

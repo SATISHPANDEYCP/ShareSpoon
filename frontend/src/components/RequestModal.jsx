@@ -4,6 +4,7 @@ import api from '../utils/api';
 import toast from 'react-hot-toast';
 import Loader from './Loader';
 import { normalizeQuantityUnit } from '../utils/validation';
+import useFoodExpired from '../hooks/useFoodExpired';
 
 /**
  * RequestModal Component
@@ -14,6 +15,7 @@ const RequestModal = ({ post, isOpen, onClose, onSuccess }) => {
   const [pickupTime, setPickupTime] = useState('');
   const [requestedQuantity, setRequestedQuantity] = useState('1');
   const [loading, setLoading] = useState(false);
+  const expired = useFoodExpired(post);
 
   const getLocalDateTimeInputValue = (date = new Date()) => {
     const tzOffsetMs = date.getTimezoneOffset() * 60000;
@@ -47,6 +49,7 @@ const RequestModal = ({ post, isOpen, onClose, onSuccess }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (expired) return;
     const quantityToSend = Math.min(
       Math.max(1, Number.parseInt(requestedQuantity || '1', 10) || 1),
       maxAvailableQuantity
@@ -212,9 +215,9 @@ const RequestModal = ({ post, isOpen, onClose, onSuccess }) => {
               <button
                 type="submit"
                 className="flex-1 px-3 py-1.5 rounded-lg text-sm font-medium bg-primary-600 hover:bg-primary-700 text-white transition-colors"
-                disabled={loading}
+                disabled={loading || expired}
               >
-                {loading ? <Loader size="sm" color="white" /> : 'Send Request'}
+                {expired ? 'Listing expired' : loading ? <Loader size="sm" color="white" /> : 'Send Request'}
               </button>
             </div>
           </form>

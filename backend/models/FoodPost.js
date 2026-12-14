@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { effectivePostStatus } from '../utils/foodExpiry.js';
 
 /**
  * Food Post Schema
@@ -188,7 +189,8 @@ const foodPostSchema = new mongoose.Schema(
     }
   },
   {
-    timestamps: true
+    timestamps: true,
+    toJSON: { transform: (_doc, data) => ({ ...data, status: effectivePostStatus(data) }) }
   }
 );
 
@@ -201,17 +203,9 @@ foodPostSchema.index({ donor: 1, status: 1 });
  * Check if post is expired
  * @returns {boolean} True if expired
  */
-foodPostSchema.methods.isExpired = function () {
-  return this.expiryTime < new Date();
+foodPostSchema.methods.isExpired = function (now = new Date()) {
+  return !(this.expiryTime > now);
 };
-
-/**
- * Auto-expire posts that are past expiry time
- */
-foodPostSchema.pre('find', function () {
-  // This middleware can be used to auto-update expired posts
-  // For now, we'll handle this in the controller
-});
 
 const FoodPost = mongoose.model('FoodPost', foodPostSchema);
 

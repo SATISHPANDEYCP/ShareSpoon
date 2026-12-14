@@ -71,6 +71,44 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
   const cancel = (id, index) => action('DELETE', id, guests[index]);
   const stockLeft = async post => (await FoodPost.findById(post._id)).availableQuantity;
 
+  for (const kind of ['deadline', 'manual']) {
+    it('blocks new requests and pending approvals after ' + kind + ' expiry', async () => {
+      const { post, ids: [pending] } = await listing(2, [1]);
+      const change = kind === 'manual' ? { status: 'expired' } : { expiryTime: new Date(Date.now() - 1000) };
+      await FoodPost.updateOne({ _id: post._id }, change);
+      const submitted = await action('POST', post.id, guests[1], { requestedQuantity: 1 });
+      const approved = await accept(pending);
+      for (const reply of [submitted, approved]) {
+        assert.equal(reply.status, 400);
+        assert.match(reply.data.message, /expired/i);
+      }
+      assert.equal(await stockLeft(post), 2);
+      assert.equal(await Request.countDocuments({ post: post._id }), 1);
+      assert.equal((await Request.findById(pending)).status, 'pending');
+      assert.deepEqual(events, []);
+      assert.equal((await cancel(pending, 0)).status, 200);
+      assert.equal((await FoodPost.findById(post._id)).toJSON().status, 'expired');
+    });
+  }
+
+  it('rolls back an approval if the deadline passes before the final stock write', async (t) => {
+    const { post, ids: [pending] } = await listing(1, [1]);
+    const deadline = Date.now() + 1200;
+    await FoodPost.updateOne({ _id: post._id }, { expiryTime: new Date(deadline) });
+    const save = FoodPost.prototype.save;
+    const delayed = t.mock.method(FoodPost.prototype, 'save', async function (...args) {
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, deadline - Date.now()) + 50));
+      return save.apply(this, args);
+    });
+    const reply = await accept(pending);
+    assert.equal(delayed.mock.callCount(), 1);
+    assert.equal(reply.status, 400);
+    assert.match(reply.data.message, /expired/i);
+    assert.equal(await stockLeft(post), 1);
+    assert.equal((await Request.findById(pending)).status, 'pending');
+    assert.deepEqual(events, []);
+  });
+
   it('allocates the last serving once and only notifies affected users', async () => {
     const { post, ids } = await listing(1, [1, 1, 1]);
     await action('PUT', ids[2] + '/reject', owner);

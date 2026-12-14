@@ -2,6 +2,7 @@ import User from '../models/User.js';
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
 import Review from '../models/Review.js';
+import { postStatusExpression, postStatusFilter } from '../utils/foodExpiry.js';
 
 /**
  * @desc    Get admin dashboard statistics
@@ -15,7 +16,8 @@ export const getAdminStats = async (req, res) => {
     const totalPosts = await FoodPost.countDocuments();
     const totalRequests = await Request.countDocuments();
     const completedDonations = await FoodPost.countDocuments({ status: 'completed' });
-    const activePosts = await FoodPost.countDocuments({ status: 'available' });
+    const now = new Date();
+    const activePosts = await FoodPost.countDocuments(postStatusFilter('available', now));
 
     // User stats
     const activeUsers = await User.countDocuments({ isActive: true, isBanned: false });
@@ -25,7 +27,7 @@ export const getAdminStats = async (req, res) => {
     const postsByStatus = await FoodPost.aggregate([
       {
         $group: {
-          _id: '$status',
+          _id: postStatusExpression(now),
           count: { $sum: 1 }
         }
       }
@@ -173,11 +175,7 @@ export const getAllPosts = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     // Build query
-    const query = {};
-
-    if (status) {
-      query.status = status;
-    }
+    const query = status ? postStatusFilter(status) : {};
 
     if (reported === 'true') {
       query.isReported = true;

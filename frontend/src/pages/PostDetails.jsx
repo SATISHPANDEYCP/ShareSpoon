@@ -9,6 +9,7 @@ import { formatDateTime, getTimeUntilExpiry } from '../utils/dateUtils';
 import toast from 'react-hot-toast';
 import UserAvatar from '../components/UserAvatar';
 import { isValidQuantityUnit, normalizeQuantityUnit } from '../utils/validation';
+import useFoodExpired from '../hooks/useFoodExpired';
 
 const PostDetails = () => {
   const { id } = useParams();
@@ -16,6 +17,8 @@ const PostDetails = () => {
   const { user } = useAuthStore();
 
   const [post, setPost] = useState(null);
+  const expired = useFoodExpired(post);
+  const deadlinePassed = Date.parse(post?.expiryTime) <= Date.now();
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
@@ -179,7 +182,7 @@ const PostDetails = () => {
         totalQuantity: Number(editForm.totalQuantity),
         quantityUnit: editForm.quantityUnit,
         servingsPerUnit: Number(editForm.servingsPerUnit),
-        expiryTime: editForm.expiryTime,
+        expiryTime: new Date(editForm.expiryTime).toISOString(),
         pickupTimeStart: editForm.pickupTimeStart || undefined,
         pickupTimeEnd: editForm.pickupTimeEnd || undefined,
         allergenInfo: editForm.allergenInfo || '',
@@ -226,7 +229,7 @@ const PostDetails = () => {
                       {post.dietaryType}
                     </span>
                   )}
-                  <span className="badge-info capitalize">{post.status}</span>
+                  <span className="badge-info capitalize">{expired && ['available', 'requested', 'reserved'].includes(post.status) ? 'expired' : post.status}</span>
                 </div>
 
                 <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">{post.title}</h1>
@@ -235,7 +238,7 @@ const PostDetails = () => {
                 <div className="space-y-2 text-sm text-gray-600 dark:text-gray-400">
                   <p>
                     <FiClock className="inline mr-2" />
-                    Expires: {getTimeUntilExpiry(post.expiryTime)}
+                    {expired ? 'Expired' : `Expires ${getTimeUntilExpiry(post.expiryTime)}`}
                   </p>
                   <p>
                     <FiMapPin className="inline mr-2" />
@@ -301,7 +304,7 @@ const PostDetails = () => {
                               <button
                                 onClick={() => handleRequestAction('accept', request._id)}
                                 className="btn-primary"
-                                disabled={processing}
+                                disabled={processing || expired}
                               >
                                 Accept
                               </button>
@@ -369,7 +372,7 @@ const PostDetails = () => {
                     Edit Post
                   </button>
                   <button
-                    onClick={post.status === 'expired' ? handleUnexpire : handleExpire}
+                    onClick={deadlinePassed ? handleOpenEditModal : post.status === 'expired' ? handleUnexpire : handleExpire}
                     className="btn-secondary w-full inline-flex items-center justify-center gap-2"
                     disabled={
                       processing ||
@@ -379,7 +382,7 @@ const PostDetails = () => {
                     title={post.status === 'expired' && post.mediaCleaned ? 'Cannot restore after media cleanup' : ''}
                   >
                     {post.status === 'expired' ? <FiRotateCcw /> : <FiXCircle />}
-                    {post.status === 'expired' ? 'Revert Expired' : 'Mark as Expired'}
+                    {deadlinePassed ? 'Update expiry time' : post.status === 'expired' ? 'Revert Expired' : 'Mark as Expired'}
                   </button>
                   <button
                     onClick={handleDelete}
@@ -394,9 +397,9 @@ const PostDetails = () => {
                 <button
                   onClick={() => setIsRequestModalOpen(true)}
                   className="btn-primary w-full"
-                  disabled={availableQuantity <= 0 || ['completed', 'expired', 'cancelled'].includes(post.status)}
+                  disabled={expired || availableQuantity <= 0 || ['completed', 'cancelled'].includes(post.status)}
                 >
-                  {availableQuantity > 0 ? 'Request Food' : 'Not Available'}
+                  {expired ? 'Listing expired' : availableQuantity > 0 ? 'Request Food' : 'Not Available'}
                 </button>
               )}
             </div>

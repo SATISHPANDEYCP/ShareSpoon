@@ -3,6 +3,7 @@ import { FiMapPin, FiClock, FiUser, FiStar } from 'react-icons/fi';
 import { getTimeUntilExpiry } from '../utils/dateUtils';
 import useAuthStore from '../store/authStore';
 import { normalizeQuantityUnit } from '../utils/validation';
+import useFoodExpired from '../hooks/useFoodExpired';
 
 /**
  * FoodCard Component
@@ -10,6 +11,8 @@ import { normalizeQuantityUnit } from '../utils/validation';
  */
 const FoodCard = ({ post, onRequestFood }) => {
   const { user } = useAuthStore();
+  const expired = useFoodExpired(post);
+  const status = expired && ['available', 'reserved', 'requested'].includes(post.status) ? 'expired' : post.status;
 
   const parsedQuantityFromText = Number((post?.quantity || '').match(/\d+/)?.[0] || 0);
   const totalQuantity = typeof post?.totalQuantity === 'number' ? post.totalQuantity : parsedQuantityFromText;
@@ -62,8 +65,8 @@ const FoodCard = ({ post, onRequestFood }) => {
           />
           {/* Status Badge */}
           <div className="absolute top-2 right-2">
-            <span className={`${getStatusColor(post.status)}`}>
-              {post.status}
+            <span className={getStatusColor(status)}>
+              {status}
             </span>
           </div>
           {/* Food Type Badge */}
@@ -134,7 +137,7 @@ const FoodCard = ({ post, onRequestFood }) => {
           {/* Expiry Time */}
           <div className="flex items-center space-x-2 text-sm text-gray-600 dark:text-gray-400">
             <FiClock className="w-4 h-4" />
-            <span>Expires {getTimeUntilExpiry(post.expiryTime)}</span>
+            <span>{expired ? 'Expired' : `Expires ${getTimeUntilExpiry(post.expiryTime)}`}</span>
           </div>
 
           {/* Quantity */}
@@ -150,7 +153,7 @@ const FoodCard = ({ post, onRequestFood }) => {
         </div>
 
         {/* Actions */}
-        {post.status === 'available' && hasStock && user?._id !== post.donor?._id && (
+        {status === 'available' && hasStock && user?._id !== post.donor?._id && (
           <button
             onClick={() => onRequestFood(post)}
             className="btn-primary w-full"
@@ -165,7 +168,7 @@ const FoodCard = ({ post, onRequestFood }) => {
           </Link>
         )}
 
-        {((post.status !== 'available') || !hasStock) && user?._id !== post.donor?._id && (
+        {((status !== 'available') || !hasStock) && user?._id !== post.donor?._id && (
           <Link to={`/post/${post._id}`} className="btn-secondary w-full block text-center">
             View Details
           </Link>

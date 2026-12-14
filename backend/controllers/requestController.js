@@ -85,7 +85,7 @@ export const getReceivedRequests = async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     const requests = await Request.find({ donor: req.user.id })
       .populate('requester', 'name avatar rating phone')
-      .populate('post', 'title images foodType quantity quantityUnit totalQuantity availableQuantity')
+      .populate('post', 'title images foodType quantity quantityUnit totalQuantity availableQuantity status expiryTime')
       .sort('-createdAt')
       .lean();
     for (const request of requests) {

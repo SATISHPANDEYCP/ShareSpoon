@@ -9,6 +9,28 @@ export class RequestActionError extends Error {
   }
 }
 
+function checkRequestable(post) {
+  if (post.isExpired() || post.status === 'expired') {
+    throw new RequestActionError(400, 'This food post has expired.');
+  }
+  if (post.isRemoved || ['completed', 'cancelled'].includes(post.status)) {
+    throw new RequestActionError(400, 'This food post is no longer available');
+  }
+}
+
+async function saveBeforeExpiry(post, session) {
+  // Check MongoDB's clock on the final stock write, including transaction retries.
+  post.$where = { $expr: { $gt: ['$expiryTime', '$$NOW'] } };
+  try {
+    await post.save({ session });
+  } catch (error) {
+    if (error.name === 'DocumentNotFoundError' || (error.name === 'VersionError' && post.isExpired())) {
+      throw new RequestActionError(400, 'This food post has expired.');
+    }
+    throw error;
+  }
+}
+
 const applyPostQuantityDefaults = (post) => {
   // Older posts store "5 servings" or "2/5 servings available" without numeric fields.
   const legacy = String(post.quantity || '').match(/(\d+)(?:\s*\/\s*(\d+))?/);
@@ -36,11 +58,8 @@ export const createPendingRequest = (postId, userId, { message, pickupTime, requ
       throw new RequestActionError(404, 'Food post not found');
     }
 
+    checkRequestable(post);
     applyPostQuantityDefaults(post);
-
-    if (['expired', 'cancelled', 'completed', 'removed'].includes(post.status)) {
-      throw new RequestActionError(400, 'This food post is no longer available');
-    }
 
     if (post.availableQuantity < normalizedRequestedQuantity) {
       throw new RequestActionError(400, `Only ${post.availableQuantity} ${post.quantityUnit} available right now`);
@@ -100,7 +119,7 @@ export const createPendingRequest = (postId, userId, { message, pickupTime, requ
       post.activeRequests.push(request._id);
     }
     post.status = post.availableQuantity > 0 ? 'available' : 'reserved';
-    await post.save({ session });
+    await saveBeforeExpiry(post, session);
 
     request.$session(null);
     return { request, post };
@@ -128,6 +147,7 @@ export const reserveFood = (requestId, userId, { approvedQuantity: input, respon
     // Update post
     const post = await FoodPost.findById(request.post).session(session);
     if (!post) throw new RequestActionError(404, 'Food post not found');
+    checkRequestable(post);
     applyPostQuantityDefaults(post);
 
     const approvedQuantity = Number.isFinite(approvedQuantityInput)
@@ -174,7 +194,7 @@ export const reserveFood = (requestId, userId, { approvedQuantity: input, respon
 
     post.quantity = `${post.availableQuantity}/${post.totalQuantity} ${post.quantityUnit} available`;
 
-    await post.save({ session });
+    await saveBeforeExpiry(post, session);
 
     request.$session(null);
     return { request, post, rejectedRequests };
@@ -211,7 +231,7 @@ export const rejectPendingRequest = (requestId, userId, responseMessage) =>
     );
 
     // If no more active requests, set status back to available
-    if (post.activeRequests.length === 0 && post.availableQuantity > 0) {
+    if (post.status !== 'expired' && post.activeRequests.length === 0 && post.availableQuantity > 0) {
       post.status = 'available';
     }
 
@@ -265,12 +285,9 @@ export const cancelFoodRequest = (requestId, userId, reason) =>
       post.receiver = null;
     }
 
-    if (post.availableQuantity > 0) {
-      post.status = 'available';
-    } else if (post.activeRequests.length === 0) {
-      post.status = 'completed';
-    } else {
-      post.status = 'reserved';
+    if (post.status !== 'expired') {
+      if (post.availableQuantity > 0) post.status = 'available';
+      else post.status = post.activeRequests.length === 0 ? 'completed' : 'reserved';
     }
 
     post.quantity = `${post.availableQuantity}/${post.totalQuantity} ${post.quantityUnit} available`;
@@ -339,7 +356,7 @@ export const completePickup = (requestId, userId, submittedOtp) =>
       post.mediaCleaned = false;
       post.mediaCleanedAt = null;
     } else {
-      post.status = post.availableQuantity > 0 ? 'available' : 'reserved';
+      if (post.status !== 'expired') post.status = post.availableQuantity > 0 ? 'available' : 'reserved';
       post.pickupConfirmed = false;
       post.completedAt = null;
       post.mediaCleaned = false;

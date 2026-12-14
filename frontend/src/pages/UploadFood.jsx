@@ -166,7 +166,7 @@ const UploadFood = () => {
       submitData.append('quantityUnit', formData.quantityUnit);
       submitData.append('servingsPerUnit', String(formData.servingsPerUnit));
       submitData.append('quantity', `${formData.totalQuantity} ${formData.quantityUnit}`);
-      submitData.append('expiryTime', formData.expiryTime);
+      submitData.append('expiryTime', new Date(formData.expiryTime).toISOString());
       submitData.append('pickupTimeStart', formData.pickupTimeStart);
       submitData.append('pickupTimeEnd', formData.pickupTimeEnd);
       submitData.append('allergenInfo', formData.allergenInfo);

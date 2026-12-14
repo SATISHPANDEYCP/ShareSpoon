@@ -1,3 +1,5 @@
+import { effectivePostStatus } from './foodExpiry.js';
+
 // Shared by the feed, search, post detail and the new-post broadcast.
 export const publicFoodPost = (post) => {
   const donor = post.donor;
@@ -15,7 +17,7 @@ export const publicFoodPost = (post) => {
     expiryTime: post.expiryTime,
     pickupTimeStart: post.pickupTimeStart,
     pickupTimeEnd: post.pickupTimeEnd,
-    status: post.status,
+    status: effectivePostStatus(post),
     hygieneChecklist: post.hygieneChecklist,
     allergenInfo: post.allergenInfo,
     createdAt: post.createdAt,

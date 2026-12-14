@@ -1,6 +1,7 @@
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
 import { publicFoodPost } from '../utils/publicPost.js';
+import { postStatusFilter } from '../utils/foodExpiry.js';
 import { uploadMultipleToCloudinary, deleteFromCloudinary } from '../utils/cloudinaryUtils.js';
 
 const DONATE_POSTS_FOLDER = 'sharespoon/donate-posts';
@@ -128,13 +129,7 @@ export const getPosts = async (req, res) => {
     } = req.query;
 
     // Build query
-    const query = { isRemoved: false };
-
-    if (status) {
-      query.status = status;
-    } else {
-      query.status = 'available'; // Default to available posts
-    }
+    const query = { isRemoved: false, ...postStatusFilter(status || 'available') };
 
     if (foodType) {
       query.foodType = foodType;
@@ -147,11 +142,11 @@ export const getPosts = async (req, res) => {
     const searchTerm = typeof q === 'string' ? q.trim() : '';
     if (searchTerm) {
       const safeSearchTerm = escapeRegex(searchTerm);
-      query.$or = [
+      query.$and = [{ $or: [
         { title: { $regex: safeSearchTerm, $options: 'i' } },
         { description: { $regex: safeSearchTerm, $options: 'i' } },
         { foodType: { $regex: safeSearchTerm, $options: 'i' } }
-      ];
+      ] }];
     }
 
     // Pagination
@@ -368,6 +363,10 @@ export const updatePost = async (req, res) => {
       }
     }
 
+    if (req.body.expiryTime !== undefined && !(new Date(req.body.expiryTime) > new Date())) {
+      return res.status(400).json({ success: false, message: 'Expiry time must be in the future.' });
+    }
+
     // Update fields
     const allowedUpdates = [
       'title',
@@ -580,6 +579,10 @@ export const unexpirePost = async (req, res) => {
       });
     }
 
+    if (post.isExpired()) {
+      return res.status(400).json({ success: false, message: 'Set a future expiry time before restoring this post.' });
+    }
+
     if (post.status !== 'expired') {
       return res.status(400).json({
         success: false,
@@ -638,27 +641,21 @@ export const searchPosts = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     // Search in title and description
-    const posts = await FoodPost.find({
+    const query = {
       $or: [
         { title: { $regex: q, $options: 'i' } },
         { description: { $regex: q, $options: 'i' } }
       ],
-      status: 'available',
+      ...postStatusFilter('available'),
       isRemoved: false
-    })
+    };
+    const posts = await FoodPost.find(query)
       .populate('donor', 'name avatar rating')
       .sort('-createdAt')
       .skip(skip)
       .limit(limitNum);
 
-    const total = await FoodPost.countDocuments({
-      $or: [
-        { title: { $regex: q, $options: 'i' } },
-        { description: { $regex: q, $options: 'i' } }
-      ],
-      status: 'available',
-      isRemoved: false
-    });
+    const total = await FoodPost.countDocuments(query);
 
     res.status(200).json({
       success: true,
