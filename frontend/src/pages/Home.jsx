@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { FiPlusCircle, FiMapPin, FiTrendingUp, FiSliders } from 'react-icons/fi';
 import api from '../utils/api';
 import FoodCard from '../components/FoodCard';
@@ -13,7 +13,8 @@ import { getCurrentLocation } from '../utils/locationUtils';
  * Home/Dashboard Page
  */
 const Home = () => {
-  const { user } = useAuthStore();
+  const { user, isAuthenticated } = useAuthStore();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const searchQuery = searchParams.get('q')?.trim() || '';
   const dietaryType = searchParams.get('dietaryType') || 'All';
@@ -87,6 +88,10 @@ const Home = () => {
   };
 
   const handleRequestFood = (post) => {
+    if (!isAuthenticated) {
+      navigate('/login');
+      return;
+    }
     setSelectedPost(post);
     setIsModalOpen(true);
   };
