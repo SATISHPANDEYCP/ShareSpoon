@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiMapPin, FiClock, FiUser, FiStar } from 'react-icons/fi';
 import { getTimeUntilExpiry } from '../utils/dateUtils';
@@ -11,6 +12,19 @@ import useFoodExpired from '../hooks/useFoodExpired';
  */
 const FoodCard = ({ post, onRequestFood }) => {
   const { user } = useAuthStore();
+  const [slide, setSlide] = useState({ current: 0, previous: null });
+  const photos = (post.images || []).filter(photo => photo?.url);
+  const photoCount = photos.length;
+  const currentPhoto = slide.current < photoCount ? slide.current : 0;
+  useEffect(() => {
+    if (photoCount < 2) return;
+
+    const timer = setTimeout(() => {
+      setSlide({ previous: currentPhoto, current: (currentPhoto + 1) % photoCount });
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [photoCount, currentPhoto]);
+
   const expired = useFoodExpired(post);
   const status = expired && ['available', 'reserved', 'requested'].includes(post.status) ? 'expired' : post.status;
 
@@ -58,11 +72,23 @@ const FoodCard = ({ post, onRequestFood }) => {
       {/* Image */}
       <Link to={`/post/${post._id}`}>
         <div className="relative h-48 overflow-hidden">
-          <img
-            src={post.images?.[0]?.url || 'https://via.placeholder.com/400x300'}
-            alt={post.title}
-            className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-          />
+          {photoCount === 0 && (
+            <img src="https://via.placeholder.com/400x300" alt={post.title} className="h-full w-full object-cover" />
+          )}
+          {photos.map((photo, index) => {
+            const active = index === currentPhoto;
+            let slideClass = 'hidden';
+            if (active) slideClass = slide.previous === null ? '' : 'food-photo-enter';
+            else if (index === slide.previous) slideClass = 'food-photo-exit';
+            return (
+              <img
+                key={photo.url + index}
+                src={photo.url}
+                alt={active ? post.title : ''}
+                className={`absolute inset-0 h-full w-full object-cover ${slideClass}`}
+              />
+            );
+          })}
           {/* Status Badge */}
           <div className="absolute top-2 right-2">
             <span className={getStatusColor(status)}>
@@ -89,6 +115,24 @@ const FoodCard = ({ post, onRequestFood }) => {
           )}
         </div>
       </Link>
+      {photoCount > 1 && (
+        <div className="flex justify-center pt-1" role="group" aria-label="Listing photos">
+          {photos.map((photo, index) => (
+            <button
+              key={photo.url + index}
+              type="button"
+              aria-label={`Show photo ${index + 1} of ${photoCount}`}
+              aria-current={index === currentPhoto ? 'true' : undefined}
+              onClick={() => {
+                if (index !== currentPhoto) setSlide({ previous: currentPhoto, current: index });
+              }}
+              className="grid h-6 w-6 place-items-center rounded-full focus-visible:outline-primary-600"
+            >
+              <span className={`rounded-full ${index === currentPhoto ? 'h-2.5 w-2.5 bg-primary-600 dark:bg-primary-400' : 'h-2 w-2 bg-gray-400'}`} />
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Content */}
       <div className="p-4">
