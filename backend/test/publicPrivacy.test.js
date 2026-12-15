@@ -12,6 +12,7 @@ import postRoutes from '../routes/postRoutes.js';
 import requestRoutes from '../routes/requestRoutes.js';
 import reviewRoutes from '../routes/reviewRoutes.js';
 import userRoutes from '../routes/userRoutes.js';
+import adminRoutes from '../routes/adminRoutes.js';
 import { publicFoodPost } from '../utils/publicPost.js';
 import { effectivePostStatus } from '../utils/foodExpiry.js';
 import { generateToken } from '../utils/tokenUtils.js';
@@ -95,6 +96,7 @@ describe('public API privacy', { skip: !process.env.SHARESPOON_TEST_MONGO }, () 
     app.use(express.json());
     app.set('io', { emit: (event, data) => { if (event === 'newPost') broadcast = data; } });
     app.use('/posts', postRoutes);
+    app.use('/admin', adminRoutes);
     app.use('/requests', requestRoutes);
     app.use('/users', userRoutes);
     app.use('/reviews', reviewRoutes);
@@ -149,6 +151,43 @@ describe('public API privacy', { skip: !process.env.SHARESPOON_TEST_MONGO }, () 
   it('keeps pickup and request details out of guest, unrelated, pending and banned views', async () => {
     for (const viewer of [null, users.other, users.pending, users.banned]) {
       assertPublic((await get('/posts/' + post.id, viewer)).post);
+    }
+  });
+
+  it('keeps a removed post off the refreshed admin dashboard and public listings', async () => {
+    const admin = await User.create({
+      name: 'Moderator', email: 'moderator@example.com', role: 'admin', password: 'test-only-password'
+    });
+    const target = await FoodPost.create({
+      donor: users.owner._id, title: 'Moderation fixture', description: 'Rice', foodType: 'Grains',
+      quantity: '1 serving', expiryTime: new Date(Date.now() + 3600000), pickupLocation: pickup, isReported: true
+    });
+    const remove = user => fetch(baseUrl + '/admin/posts/' + target.id, {
+      method: 'DELETE', headers: { Authorization: 'Bearer ' + generateToken(user._id) }
+    });
+    const ids = posts => posts.map(item => item._id);
+    try {
+      assert.equal((await remove(users.owner)).status, 403);
+      const before = await get('/admin/stats', admin);
+      assert.ok(ids((await get('/admin/posts', admin)).posts).includes(target.id));
+      assert.equal((await remove(admin)).status, 200);
+      assert.equal((await remove(admin)).status, 200);
+      const list = await get('/admin/posts?limit=1', admin);
+      assert.equal(list.total, 1);
+      assert.deepEqual(ids(list.posts), [post.id]);
+      const after = await get('/admin/stats', admin);
+      assert.equal(after.stats.posts.active, before.stats.posts.active - 1);
+      assert.equal(after.stats.posts.total, before.stats.posts.total - 1);
+      assert.equal(after.stats.reported.posts, before.stats.reported.posts - 1);
+      assert.ok(!ids(after.recentActivity.posts).includes(target.id));
+      assert.equal((await get('/admin/reported', admin)).reported.posts.length, 0);
+      for (const path of ['/posts', '/posts/search?q=Moderation', '/posts?latitude=28&longitude=77']) {
+        assert.ok(!ids((await get(path)).posts).includes(target.id));
+      }
+      await get('/posts/' + target.id, null, 404);
+      assert.equal((await FoodPost.findById(target.id)).isRemoved, true);
+    } finally {
+      await target.deleteOne();
     }
   });
 

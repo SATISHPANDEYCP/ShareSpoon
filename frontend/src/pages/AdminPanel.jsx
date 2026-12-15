@@ -64,6 +64,7 @@ const AdminPanel = () => {
     try {
       setActionLoading(true);
       await api.delete(`/admin/posts/${postId}`);
+      setPosts(current => current.filter(post => post._id !== postId));
       toast.success('Post removed');
       await fetchData();
     } catch (error) {
@@ -161,6 +162,7 @@ const AdminPanel = () => {
           <div className="card p-6">
             <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-4">Recent Posts</h2>
             <div className="space-y-3">
+              {posts.length === 0 && <p className="text-sm text-gray-600 dark:text-gray-400">No recent posts.</p>}
               {posts.map((post) => (
                 <div key={post._id} className="border border-gray-200 dark:border-gray-700 rounded-lg p-4">
                   <div className="flex items-center justify-between gap-3">

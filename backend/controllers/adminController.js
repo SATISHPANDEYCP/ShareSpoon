@@ -5,6 +5,8 @@ import Request from '../models/Request.js';
 import Review from '../models/Review.js';
 import { postStatusExpression, postStatusFilter } from '../utils/foodExpiry.js';
 
+const visiblePosts = { isRemoved: { $ne: true } };
+
 /**
  * @desc    Get admin dashboard statistics
  * @route   GET /api/admin/stats
@@ -14,11 +16,11 @@ export const getAdminStats = async (req, res) => {
   try {
     // Total counts
     const totalUsers = await User.countDocuments();
-    const totalPosts = await FoodPost.countDocuments();
+    const totalPosts = await FoodPost.countDocuments(visiblePosts);
     const totalRequests = await Request.countDocuments();
-    const completedDonations = await FoodPost.countDocuments({ status: 'completed' });
+    const completedDonations = await FoodPost.countDocuments({ ...visiblePosts, status: 'completed' });
     const now = new Date();
-    const activePosts = await FoodPost.countDocuments(postStatusFilter('available', now));
+    const activePosts = await FoodPost.countDocuments({ ...visiblePosts, ...postStatusFilter('available', now) });
 
     // User stats
     const activeUsers = await User.countDocuments({ isActive: true, isBanned: false });
@@ -26,6 +28,7 @@ export const getAdminStats = async (req, res) => {
 
     // Post stats by status
     const postsByStatus = await FoodPost.aggregate([
+      { $match: visiblePosts },
       {
         $group: {
           _id: postStatusExpression(now),
@@ -36,6 +39,7 @@ export const getAdminStats = async (req, res) => {
 
     // Post stats by food type
     const postsByFoodType = await FoodPost.aggregate([
+      { $match: visiblePosts },
       {
         $group: {
           _id: '$foodType',
@@ -50,7 +54,7 @@ export const getAdminStats = async (req, res) => {
       .limit(5)
       .select('name email avatar createdAt');
 
-    const recentPosts = await FoodPost.find()
+    const recentPosts = await FoodPost.find(visiblePosts)
       .populate('donor', 'name avatar')
       .sort('-createdAt')
       .limit(5);
@@ -62,7 +66,7 @@ export const getAdminStats = async (req, res) => {
       .select('name avatar foodDonated rating');
 
     // Reported content
-    const reportedPosts = await FoodPost.countDocuments({ isReported: true });
+    const reportedPosts = await FoodPost.countDocuments({ ...visiblePosts, isReported: true });
     const reportedReviews = await Review.countDocuments({ isReported: true });
 
     res.status(200).json({
@@ -176,7 +180,7 @@ export const getAllPosts = async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     // Build query
-    const query = status ? postStatusFilter(status) : {};
+    const query = { ...visiblePosts, ...(status ? postStatusFilter(status) : {}) };
 
     if (reported === 'true') {
       query.isReported = true;
@@ -258,17 +262,14 @@ export const toggleBanUser = async (req, res) => {
  */
 export const removePost = async (req, res) => {
   try {
-    const post = await FoodPost.findById(req.params.id);
+    const result = await FoodPost.updateOne({ _id: req.params.id }, { $set: { isRemoved: true } });
 
-    if (!post) {
+    if (!result.matchedCount) {
       return res.status(404).json({
         success: false,
         message: 'Post not found'
       });
     }
-
-    post.isRemoved = true;
-    await post.save();
 
     res.status(200).json({
       success: true,
@@ -314,7 +315,7 @@ export const deleteUser = async (req, res) => {
  */
 export const getReportedContent = async (req, res) => {
   try {
-    const reportedPosts = await FoodPost.find({ isReported: true })
+    const reportedPosts = await FoodPost.find({ ...visiblePosts, isReported: true })
       .populate('donor', 'name email avatar')
       .sort('-createdAt')
       .limit(20);
