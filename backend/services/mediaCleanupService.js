@@ -36,14 +36,20 @@ const cleanupPostImages = async (post) => {
   return deletedCount;
 };
 
-export async function cleanupDeletedAccountMedia(ids) {
+export async function queueMediaDeletion(ids, session) {
+  for (const publicId of ids) {
+    await PendingMediaDeletion.updateOne({ _id: publicId }, { $setOnInsert: { _id: publicId } }, { upsert: true, session });
+  }
+}
+
+export async function cleanupQueuedMedia(ids) {
   const query = ids ? { _id: { $in: ids } } : {};
   for await (const asset of PendingMediaDeletion.find(query).lean().cursor()) {
     try {
       await deleteFromCloudinary(asset._id);
       await PendingMediaDeletion.deleteOne({ _id: asset._id });
     } catch (error) {
-      console.error('Account media cleanup will retry:', asset._id, error.message);
+      console.error('Media cleanup will retry:', asset._id, error.message);
     }
   }
 }
@@ -53,7 +59,7 @@ export const runMediaCleanup = async () => {
   isRunning = true;
 
   try {
-    await cleanupDeletedAccountMedia();
+    await cleanupQueuedMedia();
     const now = Date.now();
     const completedCutoff = new Date(now - COMPLETED_RETENTION_DAYS * 24 * 60 * 60 * 1000);
     const expiredCutoff = new Date(now - EXPIRED_RETENTION_DAYS * 24 * 60 * 60 * 1000);

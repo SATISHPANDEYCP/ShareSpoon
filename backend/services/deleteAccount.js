@@ -2,10 +2,9 @@ import User from '../models/User.js';
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
 import Review from '../models/Review.js';
-import PendingMediaDeletion from '../models/PendingMediaDeletion.js';
 import { applyPostQuantityDefaults } from '../utils/postQuantity.js';
 import { extractPublicIdFromCloudinaryUrl } from '../utils/cloudinaryUtils.js';
-import { cleanupDeletedAccountMedia } from './mediaCleanupService.js';
+import { cleanupQueuedMedia, queueMediaDeletion } from './mediaCleanupService.js';
 
 export async function deleteAccount(userId, { protectAdmins = false } = {}) {
   const outcome = await User.db.transaction(async session => {
@@ -54,27 +53,19 @@ export async function deleteAccount(userId, { protectAdmins = false } = {}) {
 
     const reviews = { $or: [{ reviewer: userId }, { reviewee: userId },
       { post: { $in: donatedIds } }, { request: { $in: ids } }] };
-    const reviewees = await Review.distinct('reviewee', reviews).session(session);
-    await Review.deleteMany(reviews, { session });
-    for (const id of reviewees) {
-      if (user._id.equals(id)) continue;
-      const stats = await Review.calculateAverageRating(id, session);
-      await User.updateOne({ _id: id }, { $set: stats }, { session });
-    }
+    await Review.deleteAndRefreshRatings(reviews, session);
 
     const media = new Set(donated.flatMap(post => post.images.map(image => image.publicId)).filter(Boolean));
     const avatar = user.avatarPublicId || extractPublicIdFromCloudinaryUrl(user.avatar);
     if (avatar && !avatar.includes('default-avatar')) media.add(avatar);
-    for (const publicId of media) {
-      await PendingMediaDeletion.updateOne({ _id: publicId }, { $setOnInsert: { _id: publicId } }, { upsert: true, session });
-    }
+    await queueMediaDeletion(media, session);
     await FoodPost.deleteMany({ donor: user._id }, { session });
     await user.deleteOne({ session });
     return { status: 200, media: [...media] };
   });
   if (outcome.media?.length) {
     try {
-      await cleanupDeletedAccountMedia(outcome.media);
+      await cleanupQueuedMedia(outcome.media);
     } catch (error) {
       // The committed queue entries remain available to the scheduled cleanup job.
       console.error('Unable to read pending account media:', error.message);

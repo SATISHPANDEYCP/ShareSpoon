@@ -60,12 +60,23 @@ const AdminPanel = () => {
     }
   };
 
-  const handlePostRemove = async (postId) => {
+  const handlePostRemove = async (post) => {
+    if (post.isRemoved && !window.confirm(
+      `Permanently delete “${post.title}” and its photos, pickup requests, and reviews? This cannot be undone.`
+    )) return;
+
     try {
       setActionLoading(true);
-      await api.delete(`/admin/posts/${postId}`);
-      setPosts(current => current.map(post => post._id === postId ? { ...post, isRemoved: true } : post));
-      toast.success('Post removed');
+      const path = `/admin/posts/${post._id}`;
+      if (post.isRemoved) {
+        await api.delete(`${path}/permanent`);
+        setPosts(current => current.filter(item => item._id !== post._id));
+        toast.success('Post permanently deleted');
+      } else {
+        await api.delete(path);
+        setPosts(current => current.map(item => item._id === post._id ? { ...item, isRemoved: true } : item));
+        toast.success('Post removed');
+      }
       await fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to remove post');
@@ -176,16 +187,14 @@ const AdminPanel = () => {
                     )}
                   </div>
 
-                  {!post.isRemoved && (
-                    <button
-                      onClick={() => handlePostRemove(post._id)}
-                      className="btn-danger mt-3 inline-flex items-center gap-2"
-                      disabled={actionLoading}
-                    >
-                      <FiTrash2 />
-                      Remove Post
-                    </button>
-                  )}
+                  <button
+                    onClick={() => handlePostRemove(post)}
+                    className="btn-danger mt-3 inline-flex items-center gap-2"
+                    disabled={actionLoading}
+                  >
+                    <FiTrash2 />
+                    {post.isRemoved ? 'Permanently delete' : 'Remove Post'}
+                  </button>
                 </div>
               ))}
             </div>

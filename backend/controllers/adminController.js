@@ -1,4 +1,5 @@
 import { deleteAccount } from '../services/deleteAccount.js';
+import { cleanupQueuedMedia, queueMediaDeletion } from '../services/mediaCleanupService.js';
 import User from '../models/User.js';
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
@@ -281,6 +282,36 @@ export const removePost = async (req, res) => {
       message: 'Error removing post',
       error: error.message
     });
+  }
+};
+
+export const permanentlyDeletePost = async (req, res) => {
+  try {
+    const result = await FoodPost.db.transaction(async session => {
+      const post = await FoodPost.findOneAndDelete({ _id: req.params.id, isRemoved: true }, { session }).select('images');
+      if (!post) {
+        const exists = await FoodPost.exists({ _id: req.params.id }).session(session);
+        return exists ? { status: 409, message: 'Remove this post before permanently deleting it.' }
+          : { status: 404, message: 'Post not found' };
+      }
+      await Request.deleteMany({ post: post._id }, { session });
+      await Review.deleteAndRefreshRatings({ post: post._id }, session);
+      const media = [...new Set(post.images.map(image => image.publicId).filter(Boolean))];
+      await queueMediaDeletion(media, session);
+      return { media };
+    });
+    if (result.status) return res.status(result.status).json({ success: false, message: result.message });
+    if (result.media.length) {
+      try {
+        await cleanupQueuedMedia(result.media);
+      } catch (error) {
+        console.error('Scheduled cleanup will retry post media:', error.message);
+      }
+    }
+    return res.json({ success: true, message: 'Post permanently deleted' });
+  } catch (error) {
+    console.error('Permanent post deletion failed:', error);
+    return res.status(500).json({ success: false, message: 'Unable to permanently delete this post.' });
   }
 };
 

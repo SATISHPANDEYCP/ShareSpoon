@@ -96,17 +96,24 @@ reviewSchema.statics.calculateAverageRating = async function (userId, session = 
   return { rating: 0, totalReviews: 0 };
 };
 
-/**
- * Post-save middleware to update user rating
- */
+reviewSchema.statics.deleteAndRefreshRatings = async function (filter, session) {
+  const reviewees = await this.distinct('reviewee', filter).session(session);
+  await this.deleteMany(filter, { session });
+  for (const id of reviewees) {
+    const stats = await this.calculateAverageRating(id, session);
+    await mongoose.model('User').updateOne({ _id: id }, { $set: stats }, { session });
+  }
+};
+
 reviewSchema.post('save', async function () {
   const User = mongoose.model('User');
-  const stats = await this.constructor.calculateAverageRating(this.reviewee);
+  const session = this.$session();
+  const stats = await this.constructor.calculateAverageRating(this.reviewee, session);
   
   await User.findByIdAndUpdate(this.reviewee, {
     rating: stats.rating,
     totalReviews: stats.totalReviews
-  });
+  }, { session });
 });
 
 const Review = mongoose.model('Review', reviewSchema);

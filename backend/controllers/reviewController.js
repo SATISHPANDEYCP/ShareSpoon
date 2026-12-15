@@ -60,16 +60,16 @@ export const createReview = async (req, res) => {
       });
     }
 
-    // Create review
-    const review = await Review.create({
-      post: request.post,
-      request: requestId,
-      reviewer: req.user.id,
-      reviewee,
-      rating,
-      comment,
-      type
+    const review = await Review.db.transaction(async session => {
+      // Serialize review creation with permanent deletion of its pickup request.
+      const claim = await Request.updateOne({ _id: requestId, status: 'completed' }, { $inc: { __v: 1 } }, { session });
+      if (!claim.matchedCount) return null;
+      return new Review({
+        post: request.post, request: requestId, reviewer: req.user.id, reviewee, rating, comment, type
+      }).save({ session });
     });
+    if (!review) return res.status(404).json({ success: false, message: 'Request not found' });
+    review.$session(null);
 
     // Populate reviewer data
     await review.populate('reviewer', 'name avatar');
@@ -80,6 +80,9 @@ export const createReview = async (req, res) => {
       review
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({ success: false, message: 'You have already reviewed this transaction' });
+    }
     console.error('Create review error:', error);
     res.status(500).json({
       success: false,

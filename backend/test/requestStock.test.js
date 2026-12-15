@@ -1,4 +1,5 @@
-import { cleanupDeletedAccountMedia } from '../services/mediaCleanupService.js';
+import { cleanupQueuedMedia } from '../services/mediaCleanupService.js';
+import Review from '../models/Review.js';
 import userRoutes from '../routes/userRoutes.js';
 import adminRoutes from '../routes/adminRoutes.js';
 import { cloudinary } from '../config/cloudinary.js';
@@ -15,6 +16,7 @@ import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
 import User from '../models/User.js';
 import requestRoutes from '../routes/requestRoutes.js';
+import reviewRoutes from '../routes/reviewRoutes.js';
 import { generateToken } from '../utils/tokenUtils.js';
 
 describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPLICA_SET }, () => {
@@ -40,6 +42,7 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
     app.use('/admin', adminRoutes);
     app.use('/posts', postRoutes);
     app.use('/requests', requestRoutes);
+    app.use('/reviews', reviewRoutes);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     url = 'http://127.0.0.1:' + server.address().port + '/requests/';
@@ -79,6 +82,45 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
   const accept = (id, body) => action('PUT', id + '/accept', owner, body);
   const cancel = (id, index) => action('DELETE', id, guests[index]);
   const stockLeft = async post => (await FoodPost.findById(post._id)).availableQuantity;
+
+  it('permanently deletes only a removed post and its dependencies after admin authorization', async t => {
+    const admin = await User.create({ name: 'Moderator', email: randomUUID() + '@example.com',
+      password: 'fixture-password', role: 'admin' });
+    const { post, ids } = await listing(5, [1, 2]);
+    const other = await listing(3, [1]);
+    const publicId = 'fixture/' + randomUUID();
+    await FoodPost.updateOne({ _id: post._id }, { images: [{ url: '/fixture.png', publicId }] });
+    for (const [id, rating] of [[ids[0], 5], [other.ids[0], 3]]) {
+      await Request.updateOne({ _id: id }, { status: 'completed' });
+      const review = await action('POST', '../reviews/' + id, guests[0], { rating, comment: 'Fixture pickup' });
+      assert.equal(review.status, 201, JSON.stringify(review.data));
+    }
+    const path = '../admin/posts/' + post.id;
+    const purge = user => action('DELETE', path + '/permanent', user);
+    const destroy = t.mock.method(cloudinary.uploader, 'destroy', async () => ({ result: 'ok' }));
+    assert.equal((await purge(admin.id)).status, 409);
+    assert.equal((await action('DELETE', path, admin.id)).status, 200);
+    assert.equal((await purge(owner)).status, 403);
+    const failedWrite = t.mock.method(Review, 'deleteAndRefreshRatings', async () => { throw new Error('Fixture write failure'); });
+    assert.equal((await purge(admin.id)).status, 500);
+    failedWrite.mock.restore();
+    assert.equal((await FoodPost.findById(post.id)).isRemoved, true);
+    assert.equal(await Request.countDocuments({ post: post._id }), 2);
+    assert.equal(await Review.countDocuments({ post: post._id }), 1);
+    assert.equal(destroy.mock.callCount(), 0);
+
+    const replies = await Promise.all([purge(admin.id), purge(admin.id)]);
+    assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 404]);
+    assert.equal(await FoodPost.exists({ _id: post._id }), null);
+    assert.equal(await Request.countDocuments({ post: post._id }), 0);
+    assert.equal(await Review.countDocuments({ post: post._id }), 0);
+    assert.ok(await FoodPost.exists({ _id: other.post._id }));
+    assert.ok(await Request.exists({ _id: other.ids[0] }));
+    const donor = await User.findById(owner);
+    assert.equal(donor.totalReviews, 1);
+    assert.equal(donor.rating, 3);
+    assert.deepEqual(destroy.mock.calls.map(call => call.arguments), [[publicId]]);
+  });
 
   it('preserves allocations across donor edits and concurrent approvals', async () => {
     const { post, ids: [first, second] } = await listing(10, [4, 2]);
@@ -149,7 +191,7 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
     assert.equal(await PendingMediaDeletion.countDocuments({ _id: target.avatarPublicId }), 1);
     assert.equal(destroy.mock.callCount(), 1);
     destroy.mock.mockImplementation(async () => ({ result: 'ok' }));
-    await cleanupDeletedAccountMedia();
+    await cleanupQueuedMedia();
     assert.equal(destroy.mock.callCount(), 2);
     assert.equal(await PendingMediaDeletion.countDocuments({ _id: target.avatarPublicId }), 0);
   });

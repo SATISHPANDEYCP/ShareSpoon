@@ -5,6 +5,7 @@ import {
   getAllPosts,
   toggleBanUser,
   removePost,
+  permanentlyDeletePost,
   deleteUser,
   getReportedContent,
   toggleHideReview
@@ -28,6 +29,7 @@ router.get('/reported', getReportedContent);
 router.put('/users/:id/ban', idValidation, toggleBanUser);
 router.delete('/users/:id', idValidation, deleteUser);
 router.delete('/posts/:id', idValidation, removePost);
+router.delete('/posts/:id/permanent', idValidation, permanentlyDeletePost);
 router.put('/reviews/:id/hide', idValidation, toggleHideReview);
 
 export default router;
