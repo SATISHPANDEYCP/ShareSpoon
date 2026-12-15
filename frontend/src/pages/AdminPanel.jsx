@@ -64,6 +64,7 @@ const AdminPanel = () => {
     try {
       setActionLoading(true);
       await api.delete(`/admin/posts/${postId}`);
+      setPosts(current => current.map(post => post._id === postId ? { ...post, isRemoved: true } : post));
       toast.success('Post removed');
       await fetchData();
     } catch (error) {
@@ -168,17 +169,23 @@ const AdminPanel = () => {
                       <p className="font-medium text-gray-900 dark:text-white">{post.title}</p>
                       <p className="text-sm text-gray-600 dark:text-gray-400">By {post.donor?.name || 'Unknown'}</p>
                     </div>
-                    <span className="badge-info capitalize">{post.status}</span>
+                    {post.isRemoved ? (
+                      <span className="badge-danger">Removed</span>
+                    ) : (
+                      <span className="badge-info capitalize">{post.status}</span>
+                    )}
                   </div>
 
-                  <button
-                    onClick={() => handlePostRemove(post._id)}
-                    className="btn-danger mt-3 inline-flex items-center gap-2"
-                    disabled={actionLoading}
-                  >
-                    <FiTrash2 />
-                    Remove Post
-                  </button>
+                  {!post.isRemoved && (
+                    <button
+                      onClick={() => handlePostRemove(post._id)}
+                      className="btn-danger mt-3 inline-flex items-center gap-2"
+                      disabled={actionLoading}
+                    >
+                      <FiTrash2 />
+                      Remove Post
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
