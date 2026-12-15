@@ -1,3 +1,5 @@
+import { applyPostQuantityDefaults } from '../utils/postQuantity.js';
+import { RequestActionError } from '../services/requestTransactions.js';
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
 import { publicFoodPost } from '../utils/publicPost.js';
@@ -336,103 +338,56 @@ export const getPostById = async (req, res) => {
  */
 export const updatePost = async (req, res) => {
   try {
-    let post = await FoodPost.findById(req.params.id);
-
-    if (!post) {
-      return res.status(404).json({
-        success: false,
-        message: 'Food post not found'
-      });
-    }
-
-    // Check ownership
-    if (post.donor.toString() !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: 'Not authorized to update this post'
-      });
-    }
-
-    if (req.body.quantityUnit !== undefined) {
-      const trimmedQuantityUnit = String(req.body.quantityUnit || '').trim();
-      if (!trimmedQuantityUnit || !/[A-Za-z]/.test(trimmedQuantityUnit)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Quantity unit must contain letters, e.g. plates, boxes, kg'
-        });
+    const post = await FoodPost.db.transaction(async session => {
+      const post = await FoodPost.findById(req.params.id).session(session);
+      if (!post) throw new RequestActionError(404, 'Food post not found');
+      if (post.donor.toString() !== req.user.id) {
+        throw new RequestActionError(403, 'Not authorized to update this post');
       }
-    }
 
-    if (req.body.expiryTime !== undefined && !(new Date(req.body.expiryTime) > new Date())) {
-      return res.status(400).json({ success: false, message: 'Expiry time must be in the future.' });
-    }
-
-    // Update fields
-    const allowedUpdates = [
-      'title',
-      'description',
-      'foodType',
-      'dietaryType',
-      'quantity',
-      'totalQuantity',
-      'availableQuantity',
-      'quantityUnit',
-      'servingsPerUnit',
-      'expiryTime',
-      'pickupTimeStart',
-      'pickupTimeEnd',
-      'allergenInfo',
-      'status'
-    ];
-
-    allowedUpdates.forEach(field => {
-      if (req.body[field] !== undefined) {
-        post[field] = req.body[field];
+      applyPostQuantityDefaults(post);
+      const committed = post.totalQuantity - post.availableQuantity;
+      const total = req.body.totalQuantity === undefined ? post.totalQuantity : Number(req.body.totalQuantity);
+      if (!Number.isSafeInteger(total) || total < 1 || total < committed) {
+        throw new RequestActionError(400, 'Total quantity must be a positive whole number covering all allocated servings.');
       }
+      const available = total - committed;
+      if (req.body.availableQuantity !== undefined && Number(req.body.availableQuantity) !== available) {
+        throw new RequestActionError(400, 'Available quantity is calculated from total quantity and existing allocations.');
+      }
+      if (req.body.quantityUnit !== undefined) {
+        const unit = String(req.body.quantityUnit || '').trim();
+        if (!/[A-Za-z]/.test(unit)) throw new RequestActionError(400, 'Quantity unit must contain letters.');
+        post.quantityUnit = unit;
+      }
+      if (req.body.expiryTime !== undefined && !(new Date(req.body.expiryTime) > new Date())) {
+        throw new RequestActionError(400, 'Expiry time must be in the future.');
+      }
+
+      const editable = ['title', 'description', 'foodType', 'dietaryType', 'servingsPerUnit',
+        'expiryTime', 'pickupTimeStart', 'pickupTimeEnd', 'allergenInfo', 'status'];
+      for (const field of editable) {
+        if (req.body[field] !== undefined) post[field] = req.body[field];
+      }
+      if (req.body.servingsPerUnit !== undefined) post.servingsPerUnit = Math.floor(Number(req.body.servingsPerUnit));
+      post.totalQuantity = total;
+      post.availableQuantity = available;
+      post.quantity = `${available}/${total} ${post.quantityUnit} available`;
+      if (['available', 'reserved', 'requested'].includes(post.status)) {
+        if (!available) post.status = 'reserved';
+        else if (post.status === 'reserved') post.status = 'available';
+      }
+
+      return post.save({ session });
     });
 
-    // Normalize editable quantity fields.
-    const parsedTotalQuantity = Number(post.totalQuantity);
-    if (Number.isFinite(parsedTotalQuantity) && parsedTotalQuantity > 0) {
-      post.totalQuantity = Math.floor(parsedTotalQuantity);
-    }
-
-    const parsedAvailableQuantity = Number(post.availableQuantity);
-    if (Number.isFinite(parsedAvailableQuantity) && parsedAvailableQuantity >= 0) {
-      post.availableQuantity = Math.floor(parsedAvailableQuantity);
-    }
-
-    const parsedServingsPerUnit = Number(post.servingsPerUnit);
-    if (Number.isFinite(parsedServingsPerUnit) && parsedServingsPerUnit > 0) {
-      post.servingsPerUnit = Math.floor(parsedServingsPerUnit);
-    }
-
-    if (post.totalQuantity && post.availableQuantity > post.totalQuantity) {
-      post.availableQuantity = post.totalQuantity;
-    }
-
-    if (req.body.quantityUnit !== undefined) {
-      post.quantityUnit = String(req.body.quantityUnit || '').trim();
-    }
-
-    if (post.totalQuantity && post.quantityUnit) {
-      post.quantity = `${post.availableQuantity}/${post.totalQuantity} ${post.quantityUnit} available`;
-    }
-
-    await post.save();
-
-    res.status(200).json({
-      success: true,
-      message: 'Post updated successfully',
-      post
-    });
+    return res.status(200).json({ success: true, message: 'Post updated successfully', post });
   } catch (error) {
+    if (error instanceof RequestActionError || error.name === 'ValidationError') {
+      return res.status(error.status || 400).json({ success: false, message: error.message });
+    }
     console.error('Update post error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Error updating food post',
-      error: error.message
-    });
+    return res.status(500).json({ success: false, message: 'Error updating food post' });
   }
 };
 

@@ -1,3 +1,9 @@
+import { cleanupDeletedAccountMedia } from '../services/mediaCleanupService.js';
+import userRoutes from '../routes/userRoutes.js';
+import adminRoutes from '../routes/adminRoutes.js';
+import { cloudinary } from '../config/cloudinary.js';
+import PendingMediaDeletion from '../models/PendingMediaDeletion.js';
+import postRoutes from '../routes/postRoutes.js';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -30,6 +36,9 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
     const app = express();
     app.use(express.json());
     app.set('io', { to: room => ({ emit: event => events.push({ room, event }) }) });
+    app.use('/users', userRoutes);
+    app.use('/admin', adminRoutes);
+    app.use('/posts', postRoutes);
     app.use('/requests', requestRoutes);
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -70,6 +79,80 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
   const accept = (id, body) => action('PUT', id + '/accept', owner, body);
   const cancel = (id, index) => action('DELETE', id, guests[index]);
   const stockLeft = async post => (await FoodPost.findById(post._id)).availableQuantity;
+
+  it('preserves allocations across donor edits and concurrent approvals', async () => {
+    const { post, ids: [first, second] } = await listing(10, [4, 2]);
+    const edit = body => action('PUT', '../posts/' + post.id, owner, body);
+    assert.equal((await accept(first)).status, 200);
+    assert.equal((await edit({ totalQuantity: 7 })).data.post.availableQuantity, 3);
+    assert.equal((await edit({ totalQuantity: 3 })).status, 400);
+    assert.equal((await edit({ availableQuantity: 7 })).status, 400);
+    const results = await Promise.all([edit({ totalQuantity: 8 }), accept(second)]);
+    assert.deepEqual(results.map(result => result.status), [200, 200]);
+    assert.equal(await stockLeft(post), 2);
+    assert.equal((await edit({ totalQuantity: 6 })).data.post.status, 'reserved');
+    assert.equal((await edit({ totalQuantity: 10 })).data.post.status, 'available');
+  });
+
+  for (const asAdmin of [false, true]) {
+    it('releases only the deleted account reservations via ' + (asAdmin ? 'admin' : 'self') + ' deletion', async t => {
+      const target = await User.create({ name: 'Deletion fixture', email: randomUUID() + '@test.com',
+        password: 'fixture-password', avatarPublicId: 'fixture/' + randomUUID() });
+      const { post, ids: [other] } = await listing(8, [2]);
+      const ownRequest = (await action('POST', post.id, target.id, { requestedQuantity: 3 })).data.request._id;
+      assert.equal((await accept(other)).status, 200);
+      assert.equal((await accept(ownRequest)).status, 200);
+      const donated = await listing(2, [1]);
+      await FoodPost.updateOne({ _id: donated.post._id }, { donor: target._id });
+      const admin = await User.create({ name: 'Test admin', email: randomUUID() + '@test.com',
+        password: 'fixture-password', role: 'admin' });
+      const destroy = t.mock.method(cloudinary.uploader, 'destroy', async publicId => {
+        assert.equal(publicId, target.avatarPublicId);
+        assert.equal(await User.exists({ _id: target._id }), null);
+        return { result: 'ok' };
+      });
+      const reply = asAdmin
+        ? await action('DELETE', '../admin/users/' + target.id, admin.id)
+        : await action('DELETE', '../users/me', target.id);
+      assert.equal(reply.status, 200, JSON.stringify(reply.data));
+      const updated = await FoodPost.findById(post.id);
+      assert.equal(updated.availableQuantity, 6);
+      assert.equal(String(updated.acceptedRequest), other);
+      assert.equal(String(updated.receiver), String(guests[0]));
+      assert.deepEqual(updated.activeRequests.map(String), [other]);
+      assert.equal(await Request.exists({ _id: ownRequest }), null);
+      assert.equal(await FoodPost.exists({ _id: donated.post.id }), null);
+      assert.equal(await Request.countDocuments({ post: donated.post.id }), 0);
+      assert.equal(await User.exists({ _id: target.id }), null);
+      assert.equal(destroy.mock.callCount(), 1);
+      assert.equal(await PendingMediaDeletion.countDocuments({ _id: target.avatarPublicId }), 0);
+      if (asAdmin) assert.equal((await action('DELETE', '../admin/users/' + admin.id, admin.id)).status, 400);
+    });
+  }
+
+  it('rolls back a failed deletion and retries media cleanup only after commit', async t => {
+    const target = await User.create({ name: 'Rollback fixture', email: randomUUID() + '@test.com',
+      password: 'fixture-password', avatarPublicId: 'fixture/' + randomUUID() });
+    const { post } = await listing(5, []);
+    const id = (await action('POST', post.id, target.id, { requestedQuantity: 3 })).data.request._id;
+    assert.equal((await accept(id)).status, 200);
+    const destroy = t.mock.method(cloudinary.uploader, 'destroy', async () => { throw new Error('Fixture media outage'); });
+    const write = t.mock.method(User.prototype, 'deleteOne', async () => { throw new Error('Fixture write failure'); });
+    assert.equal((await action('DELETE', '../users/me', target.id)).status, 500);
+    assert.equal(await stockLeft(post), 2);
+    assert.equal((await Request.findById(id)).status, 'accepted');
+    assert.equal(destroy.mock.callCount(), 0);
+    write.mock.restore();
+
+    assert.equal((await action('DELETE', '../users/me', target.id)).status, 200);
+    assert.equal(await stockLeft(post), 5);
+    assert.equal(await PendingMediaDeletion.countDocuments({ _id: target.avatarPublicId }), 1);
+    assert.equal(destroy.mock.callCount(), 1);
+    destroy.mock.mockImplementation(async () => ({ result: 'ok' }));
+    await cleanupDeletedAccountMedia();
+    assert.equal(destroy.mock.callCount(), 2);
+    assert.equal(await PendingMediaDeletion.countDocuments({ _id: target.avatarPublicId }), 0);
+  });
 
   for (const kind of ['deadline', 'manual']) {
     it('blocks new requests and pending approvals after ' + kind + ' expiry', async () => {

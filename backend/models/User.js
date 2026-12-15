@@ -124,6 +124,10 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false
     },
+    passwordResetOtpAttempts: {
+      type: Number,
+      select: false
+    },
     passwordResetRequestedAt: {
       type: Date,
       select: false

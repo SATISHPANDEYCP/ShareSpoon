@@ -1,3 +1,4 @@
+import ConfirmPickup from '../components/ConfirmPickup';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { FiClock, FiEdit2, FiMapPin, FiRotateCcw, FiStar, FiTrash2, FiXCircle } from 'react-icons/fi';
@@ -127,10 +128,6 @@ const PostDetails = () => {
         await api.put(`/requests/${requestId}/reject`, {
           responseMessage: 'Unable to fulfill this request.',
         });
-      }
-
-      if (type === 'confirm') {
-        await api.put(`/requests/${requestId}/confirm`);
       }
 
       toast.success('Request updated');
@@ -319,13 +316,7 @@ const PostDetails = () => {
                           )}
 
                           {request.status === 'accepted' && (
-                            <button
-                              onClick={() => handleRequestAction('confirm', request._id)}
-                              className="btn-secondary"
-                              disabled={processing}
-                            >
-                              Confirm Pickup
-                            </button>
+                            <ConfirmPickup requestId={request._id} onConfirmed={fetchPost} className="btn-secondary" disabled={processing} />
                           )}
                         </div>
                       </div>

@@ -1,3 +1,4 @@
+import PendingMediaDeletion from '../models/PendingMediaDeletion.js';
 import FoodPost from '../models/FoodPost.js';
 import { deleteFromCloudinary } from '../utils/cloudinaryUtils.js';
 
@@ -35,11 +36,24 @@ const cleanupPostImages = async (post) => {
   return deletedCount;
 };
 
+export async function cleanupDeletedAccountMedia(ids) {
+  const query = ids ? { _id: { $in: ids } } : {};
+  for await (const asset of PendingMediaDeletion.find(query).lean().cursor()) {
+    try {
+      await deleteFromCloudinary(asset._id);
+      await PendingMediaDeletion.deleteOne({ _id: asset._id });
+    } catch (error) {
+      console.error('Account media cleanup will retry:', asset._id, error.message);
+    }
+  }
+}
+
 export const runMediaCleanup = async () => {
   if (isRunning) return;
   isRunning = true;
 
   try {
+    await cleanupDeletedAccountMedia();
     const now = Date.now();
     const completedCutoff = new Date(now - COMPLETED_RETENTION_DAYS * 24 * 60 * 60 * 1000);
     const expiredCutoff = new Date(now - EXPIRED_RETENTION_DAYS * 24 * 60 * 60 * 1000);

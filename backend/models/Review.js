@@ -72,7 +72,7 @@ reviewSchema.index({ reviewer: 1, reviewee: 1, post: 1 }, { unique: true }); // 
  * @param {ObjectId} userId - User ID to calculate rating for
  * @returns {Promise<Object>} Average rating and count
  */
-reviewSchema.statics.calculateAverageRating = async function (userId) {
+reviewSchema.statics.calculateAverageRating = async function (userId, session = null) {
   const stats = await this.aggregate([
     {
       $match: { reviewee: userId, isHidden: false }
@@ -84,7 +84,7 @@ reviewSchema.statics.calculateAverageRating = async function (userId) {
         totalReviews: { $sum: 1 }
       }
     }
-  ]);
+  ]).session(session);
 
   if (stats.length > 0) {
     return {

@@ -3,6 +3,8 @@ import crypto from 'crypto';
 import { sendTokenResponse } from '../utils/tokenUtils.js';
 import { sendOtpEmail, sendPasswordResetOtpEmail } from '../utils/emailUtils.js';
 
+const RESET_ATTEMPT_LIMIT = 5;
+const invalidResetCode = { success: false, message: 'The reset code is invalid or has expired. Please request a new code.' };
 const OTP_EXPIRY_MINUTES = 10;
 
 const generateOtp = () => `${Math.floor(100000 + Math.random() * 900000)}`;
@@ -295,27 +297,16 @@ export const forgotPassword = async (req, res) => {
       return res.status(200).json(genericResponse);
     }
 
-    const user = await User.findOne({
-      email: normalizedEmail,
-      emailVerified: true,
-      isActive: true,
-      isBanned: false
-    }).select('+passwordResetRequestedAt');
-
-    if (!user) {
-      return res.status(200).json(genericResponse);
-    }
-
-    const cooldownMs = 60 * 1000;
-    if (user.passwordResetRequestedAt && Date.now() - user.passwordResetRequestedAt.getTime() < cooldownMs) {
-      return res.status(200).json(genericResponse);
-    }
-
+    const now = new Date();
     const otp = generateSecureOtp();
-    user.passwordResetOtpHash = hashOtp(otp);
-    user.passwordResetOtpExpiry = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
-    user.passwordResetRequestedAt = new Date();
-    await user.save();
+    const user = await User.findOneAndUpdate({
+      email: normalizedEmail, emailVerified: true, isActive: true, isBanned: false,
+      $or: [{ passwordResetRequestedAt: null }, { passwordResetRequestedAt: { $lte: new Date(now.getTime() - 60000) } }]
+    }, { $set: {
+      passwordResetOtpHash: hashOtp(otp), passwordResetOtpAttempts: 0,
+      passwordResetRequestedAt: now, passwordResetOtpExpiry: new Date(now.getTime() + OTP_EXPIRY_MINUTES * 60000)
+    } }).select('email name');
+    if (!user) return res.status(200).json(genericResponse);
 
     await sendPasswordResetOtpEmail({
       to: user.email,
@@ -342,28 +333,29 @@ export const resetPassword = async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
     const normalizedEmail = email.toLowerCase().trim();
-    const user = await User.findOne({ email: normalizedEmail }).select(
-      '+password +passwordResetOtpHash +passwordResetOtpExpiry'
+    // Claim an attempt before checking the code so simultaneous submissions share the same budget.
+    const user = await User.findOneAndUpdate({
+      email: normalizedEmail, emailVerified: true, isActive: true, isBanned: false,
+      passwordResetOtpHash: { $type: 'string' }, passwordResetOtpExpiry: { $gt: new Date() },
+      $or: [{ passwordResetOtpAttempts: { $lt: RESET_ATTEMPT_LIMIT } }, { passwordResetOtpAttempts: { $exists: false } }]
+    }, { $inc: { passwordResetOtpAttempts: 1 } }, { new: true }).select(
+      '+password +passwordResetOtpHash +passwordResetOtpExpiry +passwordResetRequestedAt +passwordResetOtpAttempts'
     );
 
-    const submittedOtpHash = hashOtp(otp);
-    const hasValidOtp = user?.passwordResetOtpHash
-      && user?.passwordResetOtpExpiry
-      && user.passwordResetOtpExpiry > new Date()
-      && crypto.timingSafeEqual(
-        Buffer.from(user.passwordResetOtpHash, 'hex'),
-        Buffer.from(submittedOtpHash, 'hex')
-      );
-
-    if (!hasValidOtp) {
-      return res.status(400).json({
-        success: false,
-        message: 'The reset code is invalid or has expired. Please request a new code.'
-      });
+    if (!user || !crypto.timingSafeEqual(Buffer.from(user.passwordResetOtpHash, 'hex'), Buffer.from(hashOtp(otp), 'hex'))) {
+      return res.status(400).json(invalidResetCode);
     }
 
+    // A resend or another successful submission invalidates this claim while bcrypt is running.
+    user.$where = {
+      passwordResetOtpHash: user.passwordResetOtpHash,
+      passwordResetRequestedAt: user.passwordResetRequestedAt ?? null,
+      $expr: { $gt: ['$passwordResetOtpExpiry', '$$NOW'] },
+      isActive: true, isBanned: false, emailVerified: true
+    };
     user.password = newPassword;
     user.passwordResetOtpHash = undefined;
+    user.passwordResetOtpAttempts = undefined;
     user.passwordResetOtpExpiry = undefined;
     user.passwordResetRequestedAt = undefined;
     await user.save();
@@ -373,6 +365,7 @@ export const resetPassword = async (req, res) => {
       message: 'Password reset successfully. You can now sign in.'
     });
   } catch (error) {
+    if (error.name === 'DocumentNotFoundError') return res.status(400).json(invalidResetCode);
     console.error('Reset password error:', error);
     return res.status(500).json({
       success: false,

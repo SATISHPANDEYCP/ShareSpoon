@@ -1,3 +1,4 @@
+import { deleteAccount } from '../services/deleteAccount.js';
 import User from '../models/User.js';
 import FoodPost from '../models/FoodPost.js';
 import Request from '../models/Request.js';
@@ -290,26 +291,9 @@ export const removePost = async (req, res) => {
  */
 export const deleteUser = async (req, res) => {
   try {
-    const user = await User.findById(req.params.id);
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
-    }
-
-    // Cannot delete admin users
-    if (user.role === 'admin') {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot delete admin users'
-      });
-    }
-
-    await user.deleteOne();
-
-    res.status(200).json({
+    const result = await deleteAccount(req.params.id, { protectAdmins: true });
+    if (result.status !== 200) return res.status(result.status).json({ success: false, message: result.message });
+    return res.status(200).json({
       success: true,
       message: 'User deleted successfully'
     });

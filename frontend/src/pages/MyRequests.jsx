@@ -1,3 +1,4 @@
+import ConfirmPickup from '../components/ConfirmPickup';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FiCheck, FiClock, FiEdit2, FiRefreshCw, FiTrash2, FiX } from 'react-icons/fi';
@@ -21,6 +22,7 @@ const RequestCard = ({
   request,
   type,
   onAction,
+  onConfirmed,
   existingReview,
   reviewDraft,
   onReviewDraftChange,
@@ -163,10 +165,7 @@ const RequestCard = ({
         )}
 
         {type === 'received' && request.status === 'accepted' && (
-          <button onClick={() => onAction('confirm', request._id)} className="btn-primary inline-flex items-center gap-2">
-            <FiCheck />
-            Confirm Pickup
-          </button>
+          <ConfirmPickup requestId={request._id} onConfirmed={onConfirmed} />
         )}
 
         {type === 'sent' && request.status === 'pending' && (
@@ -281,12 +280,6 @@ const MyRequests = () => {
   const [ratingLoadingId, setRatingLoadingId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionLoadingId, setActionLoadingId] = useState(null);
-  const [pickupOtpModal, setPickupOtpModal] = useState({
-    isOpen: false,
-    requestId: null,
-    otp: '',
-    submitting: false,
-  });
 
   const highlightedRequestId = searchParams.get('rateRequest');
 
@@ -413,23 +406,6 @@ const MyRequests = () => {
         toast.success('Request rejected');
       }
 
-      if (action === 'confirm') {
-        const otpInitResponse = await api.put(`/requests/${requestId}/confirm`);
-
-        if (otpInitResponse.data?.requiresOtp) {
-          toast.success(otpInitResponse.data.message || 'OTP sent to requester email');
-          setPickupOtpModal({
-            isOpen: true,
-            requestId,
-            otp: '',
-            submitting: false,
-          });
-          return;
-        }
-
-        toast.success('Pickup confirmed');
-      }
-
       if (action === 'cancel') {
         await api.delete(`/requests/${requestId}`);
         toast.success('Request cancelled');
@@ -440,36 +416,6 @@ const MyRequests = () => {
       toast.error(error.response?.data?.message || 'Action failed');
     } finally {
       setActionLoadingId(null);
-    }
-  };
-
-  const handleCloseOtpModal = () => {
-    setPickupOtpModal({
-      isOpen: false,
-      requestId: null,
-      otp: '',
-      submitting: false,
-    });
-  };
-
-  const handleSubmitPickupOtp = async (e) => {
-    e.preventDefault();
-
-    const otp = pickupOtpModal.otp.trim();
-    if (!/^\d{6}$/.test(otp)) {
-      toast.error('Please enter a valid 6-digit OTP');
-      return;
-    }
-
-    try {
-      setPickupOtpModal((prev) => ({ ...prev, submitting: true }));
-      await api.put(`/requests/${pickupOtpModal.requestId}/confirm`, { otp });
-      toast.success('Pickup confirmed');
-      handleCloseOtpModal();
-      await loadRequests();
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'OTP verification failed');
-      setPickupOtpModal((prev) => ({ ...prev, submitting: false }));
     }
   };
 
@@ -524,6 +470,7 @@ const MyRequests = () => {
                   request={request}
                   type={activeTab}
                   onAction={handleAction}
+                  onConfirmed={loadRequests}
                   existingReview={myReviewsByRequestId[request._id]}
                   reviewDraft={reviewDrafts[request._id]}
                   onReviewDraftChange={handleReviewDraftChange}
@@ -540,61 +487,6 @@ const MyRequests = () => {
         )}
       </div>
 
-      {pickupOtpModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white dark:bg-gray-800 shadow-xl">
-            <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 px-4 py-3">
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Confirm Pickup with OTP</h3>
-              <button
-                type="button"
-                onClick={handleCloseOtpModal}
-                className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
-                disabled={pickupOtpModal.submitting}
-              >
-                <FiX className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitPickupOtp} className="p-4 space-y-3">
-              <p className="text-sm text-gray-600 dark:text-gray-300">
-                Enter the 6-digit OTP sent to requester email to complete pickup.
-              </p>
-
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={pickupOtpModal.otp}
-                onChange={(e) => setPickupOtpModal((prev) => ({
-                  ...prev,
-                  otp: e.target.value.replace(/\D/g, '').slice(0, 6),
-                }))}
-                placeholder="Enter 6-digit OTP"
-                className="input text-center tracking-[0.35em]"
-                autoFocus
-              />
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleCloseOtpModal}
-                  className="btn-secondary flex-1"
-                  disabled={pickupOtpModal.submitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary flex-1"
-                  disabled={pickupOtpModal.submitting}
-                >
-                  {pickupOtpModal.submitting ? 'Verifying...' : 'Verify OTP'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
