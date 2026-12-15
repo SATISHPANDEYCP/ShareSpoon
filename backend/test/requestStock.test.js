@@ -83,6 +83,38 @@ describe('request stock transactions', { skip: !process.env.SHARESPOON_TEST_REPL
   const cancel = (id, index) => action('DELETE', id, guests[index]);
   const stockLeft = async post => (await FoodPost.findById(post._id)).availableQuantity;
 
+  it('recovers removed posts with their existing requests, stock and expiry', async () => {
+    const admin = await User.create({ name: 'Moderator', email: randomUUID() + '@example.com',
+      password: 'fixture-password', role: 'admin' });
+    const { post, ids: [id] } = await listing(4, [1]);
+    const path = '../admin/posts/' + post.id;
+    const recover = user => action('PUT', path + '/recover', user);
+    const inFeed = async () => {
+      const response = await fetch(new URL('../posts', url));
+      assert.equal(response.status, 200);
+      return (await response.json()).posts.some(item => item._id === post.id);
+    };
+    assert.equal((await accept(id)).status, 200);
+    assert.equal((await action('DELETE', path, admin.id)).status, 200);
+    assert.equal((await recover(owner)).status, 403);
+    assert.equal(await inFeed(), false);
+    assert.equal((await recover(admin.id)).status, 200);
+    assert.equal((await recover(admin.id)).status, 200);
+    assert.equal(await inFeed(), true);
+    assert.equal(await stockLeft(post), 3);
+    assert.equal((await Request.findById(id)).status, 'accepted');
+    assert.equal((await action('DELETE', path + '/permanent', admin.id)).status, 409);
+
+    assert.equal((await action('DELETE', path, admin.id)).status, 200);
+    await FoodPost.updateOne({ _id: post._id }, { expiryTime: new Date(Date.now() - 60000) });
+    assert.equal((await recover(admin.id)).status, 200);
+    assert.equal(await inFeed(), false);
+    assert.equal((await FoodPost.findById(post.id)).toJSON().status, 'expired');
+    assert.equal((await action('DELETE', path, admin.id)).status, 200);
+    assert.equal((await action('DELETE', path + '/permanent', admin.id)).status, 200);
+    assert.equal((await recover(admin.id)).status, 404);
+  });
+
   it('permanently deletes only a removed post and its dependencies after admin authorization', async t => {
     const admin = await User.create({ name: 'Moderator', email: randomUUID() + '@example.com',
       password: 'fixture-password', role: 'admin' });

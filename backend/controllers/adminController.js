@@ -285,6 +285,17 @@ export const removePost = async (req, res) => {
   }
 };
 
+export const recoverPost = async (req, res) => {
+  try {
+    const result = await FoodPost.updateOne({ _id: req.params.id }, { $set: { isRemoved: false } });
+    if (!result.matchedCount) return res.status(404).json({ success: false, message: 'Post not found' });
+    return res.json({ success: true, message: 'Post recovered' });
+  } catch (error) {
+    console.error('Recover post error:', error);
+    return res.status(500).json({ success: false, message: 'Unable to recover this post.' });
+  }
+};
+
 export const permanentlyDeletePost = async (req, res) => {
   try {
     const result = await FoodPost.db.transaction(async session => {

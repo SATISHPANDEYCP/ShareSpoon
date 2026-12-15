@@ -60,26 +60,28 @@ const AdminPanel = () => {
     }
   };
 
-  const handlePostRemove = async (post) => {
-    if (post.isRemoved && !window.confirm(
+  const handlePostAction = async (post, action) => {
+    if (action === 'delete' && !window.confirm(
       `Permanently delete “${post.title}” and its photos, pickup requests, and reviews? This cannot be undone.`
     )) return;
 
     try {
       setActionLoading(true);
       const path = `/admin/posts/${post._id}`;
-      if (post.isRemoved) {
+      if (action === 'delete') {
         await api.delete(`${path}/permanent`);
         setPosts(current => current.filter(item => item._id !== post._id));
         toast.success('Post permanently deleted');
       } else {
-        await api.delete(path);
-        setPosts(current => current.map(item => item._id === post._id ? { ...item, isRemoved: true } : item));
-        toast.success('Post removed');
+        const recovering = action === 'recover';
+        if (recovering) await api.put(`${path}/recover`);
+        else await api.delete(path);
+        setPosts(current => current.map(item => item._id === post._id ? { ...item, isRemoved: !recovering } : item));
+        toast.success(recovering ? 'Post recovered' : 'Post removed');
       }
       await fetchData();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to remove post');
+      toast.error(error.response?.data?.message || 'Failed to update post');
     } finally {
       setActionLoading(false);
     }
@@ -187,14 +189,29 @@ const AdminPanel = () => {
                     )}
                   </div>
 
-                  <button
-                    onClick={() => handlePostRemove(post)}
-                    className="btn-danger mt-3 inline-flex items-center gap-2"
-                    disabled={actionLoading}
-                  >
-                    <FiTrash2 />
-                    {post.isRemoved ? 'Permanently delete' : 'Remove Post'}
-                  </button>
+                  <div className="mt-3 flex items-center gap-2">
+                    {post.isRemoved ? (
+                      <>
+                        <button onClick={() => handlePostAction(post, 'recover')} className="btn-secondary px-3 py-1 text-sm" disabled={actionLoading}>
+                          Recover
+                        </button>
+                        <button
+                          onClick={() => handlePostAction(post, 'delete')}
+                          aria-label={`Permanently delete ${post.title}`}
+                          title="Permanently delete"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-700 hover:bg-red-100 dark:text-red-300 dark:hover:bg-red-900 disabled:opacity-50"
+                          disabled={actionLoading}
+                        >
+                          <FiTrash2 aria-hidden="true" />
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => handlePostAction(post, 'remove')} className="btn-danger inline-flex items-center gap-2" disabled={actionLoading}>
+                        <FiTrash2 />
+                        Remove Post
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
